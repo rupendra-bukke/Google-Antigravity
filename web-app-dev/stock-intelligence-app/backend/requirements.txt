@@ -9,6 +9,8 @@ pytz>=2024.1
 httpx>=0.27.0
 apscheduler>=3.10.4
 google-generativeai>=0.7
+google-auth>=2.29
+requests>=2.31
 # NOTE: tvdatafeed removed — uses Selenium, exceeds Render 512MB RAM.
 #       Code falls back to yfinance gracefully (market_data.py try/except).
 # NOTE: exchange_calendars removed — heavy dependency.

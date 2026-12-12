@@ -69,6 +69,21 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("AUTH_REQUIRED"),
     )
 
+    # Personal finance page (owner-only). All values come from environment
+    # settings on Render. Never commit real values: this repo is public.
+    finance_sheet_id: str = Field(
+        default="",
+        validation_alias=AliasChoices("FINANCE_SHEET_ID"),
+    )
+    google_service_account_json: str = Field(
+        default="",
+        validation_alias=AliasChoices("GOOGLE_SERVICE_ACCOUNT_JSON"),
+    )
+    finance_allowed_emails: str = Field(
+        default="",
+        validation_alias=AliasChoices("FINANCE_ALLOWED_EMAILS"),
+    )
+
     @property
     def is_dev(self) -> bool:
         return self.app_env == "development"
