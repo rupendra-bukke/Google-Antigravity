@@ -48,6 +48,10 @@ This file defines which docs are active source-of-truth and which are archive/hi
 - Purpose: detailed per-release notes for each production deployment.
 - Use when: every release cycle.
 
+11. `FINANCE_PAGE.md`
+- Purpose: owner-only Finance page: how it reads the private Google Sheet, one-time setup, Sheet tab/column contract, adding tabs or columns, troubleshooting, security.
+- Use when: setting up or fixing Finance, changing the finance Sheet's tabs or headers, or adding something to the page.
+
 ## Archived Docs (Read for Context Only)
 
 1. `PROJECT_OUTLINE.md`
@@ -70,6 +74,7 @@ This file defines which docs are active source-of-truth and which are archive/hi
 6. `CHANGELOG.md`
 7. `ARCHITECTURE.md`
 8. `BEGINNER_SYSTEM_GUIDE.md`
+9. `FINANCE_PAGE.md` (Finance page only)
 
 ## Rule
 

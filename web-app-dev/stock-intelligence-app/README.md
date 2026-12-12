@@ -171,6 +171,7 @@ stock-intelligence-app/
 │       ├── page.tsx          # Main dashboard
 │       ├── login/            # Login page
 │       ├── watchlist/        # Watchlist page
+│       ├── finance/          # Owner-only Finance page (FINANCE_PAGE.md)
 │       ├── components/       # UI components
 │       └── context/          # Auth + symbol state
 ├── releases/                 # Per-release notes (v2026.03.*, v2026.08.*)
@@ -203,6 +204,7 @@ stock-intelligence-app/
 | **Technical architecture** | `ARCHITECTURE.md` |
 | **Beginner walkthrough** | `BEGINNER_SYSTEM_GUIDE.md` |
 | **Which docs are active** | `DOCS_INDEX.md` |
+| **Finance page (setup, Sheet, fixes)** | `FINANCE_PAGE.md` |
 
 ---
 
@@ -232,6 +234,9 @@ Set for **Preview** (dev URL) and **Production** (prod URL):
 | `AUTH_REQUIRED` | `true` in prod |
 | `CHECKPOINT_CRON_SECRET` | Yes (GitHub Actions cron) |
 | `APP_ENV` | `development` or `production` |
+| `FINANCE_SHEET_ID` | Finance page only (see `FINANCE_PAGE.md`) |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Finance page only (read-only service account key) |
+| `FINANCE_ALLOWED_EMAILS` | Finance page only (who may open it; empty = nobody) |
 
 Login not working? → see [AUTH_SETUP.md](./AUTH_SETUP.md)
 
