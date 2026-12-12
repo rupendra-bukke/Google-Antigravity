@@ -1,0 +1,382 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { authedFetch } from "@/lib/authedFetch";
+import { computeFinance, type FinanceData, type FinanceSummary, type LedgerEntry } from "@/lib/financeCompute";
+import PageHeader from "../components/PageHeader";
+
+// Owner-only page. The backend checks the login email before sending any data,
+// and the data is read live from a private Google Sheet. Nothing is stored here.
+
+const TABS = [
+    { id: "overview", label: "Overview" },
+    { id: "emi", label: "EMI & Loans" },
+    { id: "chits", label: "Chits" },
+    { id: "school", label: "School" },
+    { id: "people", label: "People" },
+    { id: "check", label: "To Check" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
+
+const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+const money = (n: number) => INR.format(Math.round(n || 0));
+function fmtDate(iso: string): string {
+    if (!iso) return "No date";
+    return new Date(iso + "T00:00:00Z").toLocaleDateString("en-IN", {
+        day: "2-digit", month: "short", year: "numeric", timeZone: "UTC",
+    });
+}
+
+type Tone = "good" | "bad" | "warn" | undefined;
+const toneText = (t: Tone) => (t === "good" ? "text-bb-green" : t === "bad" ? "text-bb-red" : t === "warn" ? "text-bb-amber" : "text-terminal-text");
+const toneChip = (t: Tone) =>
+    t === "good" ? "bg-bb-green/15 text-bb-green" : t === "bad" ? "bg-bb-red/15 text-bb-red" : t === "warn" ? "bg-bb-amber/15 text-bb-amber" : "bg-terminal-bg text-terminal-muted";
+
+function Kpi({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: Tone }) {
+    return (
+        <div className="glass-card p-3">
+            <p className="section-label">{label}</p>
+            <p className={`mt-1.5 text-lg font-semibold tabular-nums ${toneText(tone)}`}>{value}</p>
+            {hint && <p className="mt-0.5 text-[11px] text-terminal-muted">{hint}</p>}
+        </div>
+    );
+}
+
+function Card({ title, children }: { title?: string; children: ReactNode }) {
+    return (
+        <section className="glass-card p-4">
+            {title && <h2 className="section-label mb-2">{title}</h2>}
+            {children}
+        </section>
+    );
+}
+
+function Row({ title, sub, right, tone }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; tone?: Tone }) {
+    return (
+        <div className="flex items-start justify-between gap-3 border-b border-terminal-border py-2 last:border-b-0">
+            <div className="min-w-0">
+                <p className="text-sm font-medium text-terminal-text">{title}</p>
+                {sub && <p className="mt-0.5 text-xs text-terminal-muted">{sub}</p>}
+            </div>
+            <div className={`shrink-0 text-right text-sm tabular-nums ${toneText(tone)}`}>{right}</div>
+        </div>
+    );
+}
+
+function Chip({ children, tone }: { children: ReactNode; tone?: Tone }) {
+    return <span className={`mr-1 mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] ${toneChip(tone)}`}>{children}</span>;
+}
+
+function Flag({ on }: { on: boolean }) {
+    return on ? <span className="ml-1 text-[11px] text-bb-amber">needs check</span> : null;
+}
+
+function Empty({ text }: { text: string }) {
+    return <p className="py-1.5 text-xs text-terminal-muted">{text}</p>;
+}
+
+function Bar({ pct }: { pct: number }) {
+    return (
+        <div className="my-2 h-2 overflow-hidden rounded-full bg-terminal-bg">
+            <div className="h-full rounded-full bg-bb-orange" style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+        </div>
+    );
+}
+
+function BalanceLine({ points }: { points: LedgerEntry[] }) {
+    const dated = points.filter((p) => p.date);
+    if (dated.length < 2) return <Empty text="Not enough dated entries for a chart." />;
+    const w = 600, h = 140, pad = 8;
+    const vals = dated.map((p) => p.balance);
+    const min = Math.min(0, ...vals), max = Math.max(0, ...vals);
+    const span = max - min || 1;
+    const x = (i: number) => pad + (i / (dated.length - 1)) * (w - pad * 2);
+    const y = (v: number) => pad + (1 - (v - min) / span) * (h - pad * 2);
+    const path = dated.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.balance).toFixed(1)}`).join(" ");
+    return (
+        <div>
+            <svg viewBox={`0 0 ${w} ${h}`} className="h-36 w-full" preserveAspectRatio="none" role="img" aria-label="Friend ledger balance over time">
+                <line x1={pad} x2={w - pad} y1={y(0)} y2={y(0)} stroke="#2a2e39" strokeDasharray="4 4" />
+                <path d={path} fill="none" stroke="#2962ff" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+            </svg>
+            <div className="flex justify-between text-[11px] text-terminal-muted">
+                <span>{fmtDate(dated[0].date)}</span>
+                <span>{fmtDate(dated[dated.length - 1].date)}</span>
+            </div>
+        </div>
+    );
+}
+
+function Overview({ R }: { R: FinanceSummary }) {
+    const parts = [
+        { label: "EMIs", value: R.emiMonthly, color: "bg-bb-orange" },
+        { label: "Insurance", value: R.insuranceMonthly, color: "bg-bb-green" },
+        { label: "Chits", value: R.chitMonthly, color: "bg-bb-amber" },
+        { label: "Loan interest", value: R.loanInterestMonthly, color: "bg-bb-red" },
+    ];
+    const total = R.monthlyOutflow || 1;
+    return (
+        <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                <Kpi label="Monthly outflow" value={money(R.monthlyOutflow)} hint="EMIs, insurance, chits, loan interest" />
+                <Kpi label="Still to pay" value={money(R.stillToPay)} hint="Chits, loan, school fees" />
+                <Kpi label="Overdue" value={money(R.overdueAmount)} hint={`${R.overdue.length} item(s)`} tone={R.overdue.length ? "bad" : "good"} />
+                <Kpi label="Friend ledger" value={money(R.friendNet)} hint="Received minus given" />
+                <Kpi label="Loan outstanding" value={money(R.loanOutstanding)} hint={`${money(R.loanInterestMonthly)} interest a month`} />
+                <Kpi label="School fees due" value={money(R.schoolOutstanding)} hint={R.schoolUndated ? `${R.schoolUndated} fee(s) have no due date` : undefined} />
+                <Kpi label="Chits paid" value={money(R.chitPaid)} hint={`${money(R.chitRemaining)} left`} />
+                <Kpi label="To check" value={String(R.checksOpen)} hint="Open questions in the Sheet" tone={R.checksOpen ? "warn" : "good"} />
+            </div>
+            <div className="grid gap-3 lg:grid-cols-2">
+                <Card title="Overdue">
+                    {R.overdue.length ? R.overdue.map((x) => (
+                        <Row key={x.kind + x.what} title={x.what} sub={`${x.kind} · due ${fmtDate(x.date)}`} right={money(x.amount)} tone="bad" />
+                    )) : <Empty text="Nothing overdue." />}
+                </Card>
+                <Card title="Due in the next 30 days">
+                    {R.dueSoon.length ? R.dueSoon.map((x) => (
+                        <Row key={x.kind + x.what} title={x.what} sub={`${x.kind} · ${fmtDate(x.date)}`} right={money(x.amount)} />
+                    )) : <Empty text="Nothing with a date in the next 30 days." />}
+                </Card>
+            </div>
+            <Card title="Where the monthly money goes">
+                <div className="mb-3 flex h-3 overflow-hidden rounded-full bg-terminal-bg">
+                    {parts.map((p) => (
+                        <div key={p.label} className={p.color} style={{ width: `${(p.value / total) * 100}%` }} title={p.label} />
+                    ))}
+                </div>
+                {parts.map((p) => (
+                    <Row key={p.label} title={<span><span className={`mr-2 inline-block h-2 w-2 rounded-full ${p.color}`} />{p.label}</span>}
+                        sub={p.label === "EMIs" ? `${R.emiActiveCount} active` : undefined} right={money(p.value)} />
+                ))}
+            </Card>
+        </div>
+    );
+}
+
+function EmiLoans({ R }: { R: FinanceSummary }) {
+    const active = R.emis.filter((e) => e.status.toLowerCase() !== "closed");
+    const closed = R.emis.filter((e) => e.status.toLowerCase() === "closed");
+    return (
+        <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+                <Kpi label="EMIs a month" value={money(R.emiMonthly)} hint={`${R.emiActiveCount} active`} />
+                <Kpi label="Insurance a month" value={money(R.insuranceMonthly)} />
+            </div>
+            <Card title="Active EMIs and insurance">
+                {active.length ? active.map((e) => (
+                    <Row key={e.id || e.name} title={e.name}
+                        sub={<>{e.type}{e.account && ` · from ${e.account}`}{e.total ? ` · loan ${money(e.total)}` : ""}{e.lastDate ? ` · ends ${fmtDate(e.lastDate)}` : " · end date missing"}<Flag on={e.flag} /></>}
+                        right={money(e.monthly)} />
+                )) : <Empty text="No active EMIs." />}
+            </Card>
+            {closed.length > 0 && (
+                <Card title="Closed">
+                    {closed.map((e) => <Row key={e.id || e.name} title={e.name} sub={<Flag on={e.flag} />} right="Closed" />)}
+                </Card>
+            )}
+            {R.loans.length ? R.loans.map((l) => (
+                <Card key={l.id} title={`Loan · ${l.name || l.id}`}>
+                    <Row title={l.lender || "Lender"} sub={<>{l.type}{l.start && ` · from ${fmtDate(l.start)}`}<Flag on={l.flag} /></>} right={l.status} />
+                    <Row title="Outstanding" sub={`of ${money(l.principal)}`} right={money(l.outstanding)} tone={l.outstanding ? "bad" : "good"} />
+                    <Row title="Interest now" sub={`${(l.rate * 100).toFixed(1)}% a month`} right={`${money(l.monthlyInterest)} / month`} />
+                    <Row title="Paid so far" sub={`Principal ${money(l.repaid)}`} right={`Interest ${money(l.interestPaid)}`} />
+                    {l.payments.length > 0 && (
+                        <div className="mt-1">{l.payments.map((p, i) => <Chip key={i}>{`${fmtDate(p.date)} ${p.type} ${money(p.amount)}`}</Chip>)}</div>
+                    )}
+                </Card>
+            )) : <Card title="Loans"><Empty text="No loans." /></Card>}
+        </div>
+    );
+}
+
+function Chits({ R }: { R: FinanceSummary }) {
+    return (
+        <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+                <Kpi label="Paid" value={money(R.chitPaid)} hint={`of ${money(R.chitCommitment)}`} />
+                <Kpi label="Remaining" value={money(R.chitRemaining)} hint={`${money(R.chitMonthly)} a month`} />
+            </div>
+            {R.chits.length ? R.chits.map((s) => {
+                const pct = s.commitment ? Math.round((s.paid / s.commitment) * 100) : 0;
+                return (
+                    <Card key={s.id}>
+                        <p className="text-sm font-semibold text-terminal-text">{s.name}<Flag on={s.flag} /></p>
+                        <p className="text-xs text-terminal-muted">
+                            {money(s.monthly)} a month · {s.paidCount} of {s.count} paid
+                            {s.lastDate && ` · last ${fmtDate(s.lastDate)}`}{s.prize && ` · prize: ${s.prize}`}
+                        </p>
+                        <Bar pct={pct} />
+                        <p className="text-xs text-terminal-muted">{money(s.paid)} paid · {money(s.remaining)} left ({pct}%)</p>
+                        <div className="mt-2">
+                            {s.inst.map((p) => (
+                                <Chip key={p.id || p.no} tone={p.state === "Paid" ? "good" : p.state === "Overdue" ? "bad" : p.state === "Partial" ? "warn" : undefined}>
+                                    {`#${p.no} ${p.due ? fmtDate(p.due) : ""} ${p.state}`}
+                                </Chip>
+                            ))}
+                        </div>
+                    </Card>
+                );
+            }) : <Card><Empty text="No chit sets." /></Card>}
+        </div>
+    );
+}
+
+function School({ R }: { R: FinanceSummary }) {
+    return (
+        <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+                <Kpi label="Outstanding" value={money(R.schoolOutstanding)} />
+                <Kpi label="Paid" value={money(R.children.reduce((a, c) => a + c.paid, 0))} />
+            </div>
+            {R.children.length ? R.children.map((c) => (
+                <Card key={c.name} title={`${c.name}${c.grade ? ` · ${c.grade}` : ""}`}>
+                    <Row title="Balance" sub={`${money(c.paid)} paid of ${money(c.due)}`} right={money(c.balance)} tone={c.balance ? "bad" : "good"} />
+                    {c.fees.map((f) => (
+                        <Row key={f.id || f.type} title={f.type}
+                            sub={<>{f.dueDate ? `Due ${fmtDate(f.dueDate)}` : "No due date"} · {money(f.due)}<Flag on={f.flag} /></>}
+                            right={f.status === "Paid" ? <Chip tone="good">Paid</Chip> : <Chip tone={f.status === "Partial" ? "warn" : "bad"}>{`${f.status} ${money(f.balance)}`}</Chip>} />
+                    ))}
+                </Card>
+            )) : <Card><Empty text="No school fees." /></Card>}
+        </div>
+    );
+}
+
+function People({ R }: { R: FinanceSummary }) {
+    const latest = R.ledger.slice().reverse().slice(0, 15);
+    return (
+        <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-2">
+                <Kpi label="Received" value={money(R.friendCredit)} />
+                <Kpi label="Given" value={money(R.friendDebit)} />
+                <Kpi label="Balance" value={money(R.friendNet)} hint="Received minus given" />
+            </div>
+            <Card title="Friend ledger balance over time"><BalanceLine points={R.ledger} /></Card>
+            <div className="grid gap-3 lg:grid-cols-2">
+                <Card title="By person">
+                    {R.people.length ? R.people.map((p) => (
+                        <Row key={p.name} title={p.name} sub={`${p.count} entries · received ${money(p.credit)} · given ${money(p.debit)}`} right={money(p.credit - p.debit)} />
+                    )) : <Empty text="No entries." />}
+                </Card>
+                <Card title="Latest entries">
+                    {latest.length ? latest.map((t) => (
+                        <Row key={t.id || t.i} title={t.desc || t.type}
+                            sub={<>{fmtDate(t.date)}{t.approx && " (approx)"} · {t.person}<Flag on={t.flag} /></>}
+                            right={<>{t.credit > 0 && <div className="text-bb-green">+{money(t.credit)}</div>}{t.debit > 0 && <div className="text-bb-red">-{money(t.debit)}</div>}</>} />
+                    )) : <Empty text="No entries." />}
+                </Card>
+            </div>
+            <Card title="Family">
+                <Row title="Remaining to receive" sub={`${money(R.familyReceived)} received of ${money(R.familyDue)}`} right={money(R.familyRemaining)} />
+                {R.family.map((x) => (
+                    <Row key={x.id || x.what} title={x.what} sub={<>{x.date ? fmtDate(x.date) : "No date"}<Flag on={x.flag} /></>}
+                        right={<>{x.due > 0 && <div>Due {money(x.due)}</div>}{x.received > 0 && <div className="text-bb-green">Got {money(x.received)}</div>}</>} />
+                ))}
+            </Card>
+            <Card title="Debt settlements">
+                {R.debts.length ? R.debts.map((d) => (
+                    <Row key={d.id} title={`${d.lender}${d.type ? ` · ${d.type}` : ""}`}
+                        sub={<>{d.date && `${fmtDate(d.date)} · `}Payment: {d.payStatus} · Closure: {d.closure} · No-dues: {d.noDues}<Flag on={d.flag} /></>}
+                        right={d.settlement ? money(d.settlement) : "-"} />
+                )) : <Empty text="None." />}
+            </Card>
+        </div>
+    );
+}
+
+function ToCheck({ R }: { R: FinanceSummary }) {
+    const [sheet, setSheet] = useState("");
+    const sheets = useMemo(() => Array.from(new Set(R.checks.map((c) => c.sheet))).filter(Boolean), [R.checks]);
+    const items = R.checks.filter((c) => !sheet || c.sheet === sheet);
+    return (
+        <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+                <Kpi label="Open questions" value={String(R.checksOpen)} hint="Answer them in the To Check tab" tone={R.checksOpen ? "warn" : "good"} />
+                <Kpi label="Rows flagged" value={String(R.flagTotal)} hint="Needs Check = Yes" />
+            </div>
+            <select value={sheet} onChange={(e) => setSheet(e.target.value)}
+                className="w-full rounded-md border border-terminal-border bg-terminal-panel px-3 py-2 text-sm text-terminal-text">
+                <option value="">All tabs</option>
+                {sheets.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+            <Card>
+                {items.length ? items.map((c) => (
+                    <Row key={c.id} title={`${c.sheet} · ${c.row} · ${c.field}`}
+                        sub={<>{c.question}{c.value && <><br />Now: {c.value}</>}{c.answer && <><br />Your answer: {c.answer}</>}</>}
+                        right={<Chip tone={/^open/i.test(c.status) ? "warn" : "good"}>{c.status}</Chip>} />
+                )) : <Empty text="Nothing to check." />}
+            </Card>
+        </div>
+    );
+}
+
+export default function FinancePage() {
+    const [tab, setTab] = useState<TabId>("overview");
+    const [raw, setRaw] = useState<FinanceData | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [loading, setLoading] = useState(true);
+
+    const load = useCallback(async (refresh = false) => {
+        setLoading(true);
+        setError(null);
+        try {
+            const res = await authedFetch(`/api/v1/finance/data${refresh ? "?refresh=true" : ""}`, { cache: "no-store" });
+            if (res.status === 403) throw new Error("This page is not available for this account.");
+            if (!res.ok) {
+                const body = await res.json().catch(() => null);
+                throw new Error(body?.detail || `Could not load finance data (${res.status}).`);
+            }
+            setRaw((await res.json()) as FinanceData);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "Could not load finance data.");
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        load();
+    }, [load]);
+
+    const R = useMemo(() => (raw ? computeFinance(raw) : null), [raw]);
+
+    return (
+        <div className="page-shell">
+            <PageHeader
+                module="Finance"
+                title="Personal finance"
+                description={raw?.updatedAt ? `Live from your Google Sheet · updated ${raw.updatedAt}` : "Live from your Google Sheet"}
+                actions={
+                    <button type="button" className="btn-ghost" onClick={() => load(true)} disabled={loading}>
+                        {loading ? "Loading..." : "Refresh"}
+                    </button>
+                }
+            />
+
+            <div className="flex gap-1 overflow-x-auto pb-1">
+                {TABS.map((t) => (
+                    <button key={t.id} type="button" onClick={() => setTab(t.id)}
+                        className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === t.id ? "bg-bb-orange/15 text-bb-orange" : "text-terminal-muted hover:text-terminal-text"}`}>
+                        {t.label}
+                    </button>
+                ))}
+            </div>
+
+            {raw?.missingTabs && raw.missingTabs.length > 0 && (
+                <div className="glass-card border-bb-amber/50 p-3 text-xs text-bb-amber">Missing tabs in the Sheet: {raw.missingTabs.join(", ")}</div>
+            )}
+            {error && <div className="glass-card border-bb-red/50 p-4 text-sm text-bb-red">{error}</div>}
+            {!R && loading && !error && (
+                <div className="glass-card p-6 text-center text-sm text-terminal-muted">Loading your finance data... The server may take up to a minute to wake up.</div>
+            )}
+
+            {R && tab === "overview" && <Overview R={R} />}
+            {R && tab === "emi" && <EmiLoans R={R} />}
+            {R && tab === "chits" && <Chits R={R} />}
+            {R && tab === "school" && <School R={R} />}
+            {R && tab === "people" && <People R={R} />}
+            {R && tab === "check" && <ToCheck R={R} />}
+        </div>
+    );
+}

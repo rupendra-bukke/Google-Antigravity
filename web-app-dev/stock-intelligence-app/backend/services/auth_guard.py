@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import httpx
-from fastapi import Header, HTTPException
+from fastapi import Depends, Header, HTTPException
 
 from config import settings
 
@@ -75,4 +75,22 @@ async def require_authenticated_user(
         raise HTTPException(status_code=401, detail="Invalid user session.")
 
     _token_cache[token] = (now + timedelta(seconds=_TOKEN_CACHE_TTL_SECONDS), user)
+    return user
+
+
+def _finance_allowed_emails() -> set[str]:
+    raw = settings.finance_allowed_emails or ""
+    return {item.strip().lower() for item in raw.split(",") if item.strip()}
+
+
+async def require_finance_owner(user: dict = Depends(require_authenticated_user)) -> dict:
+    """Allow only the emails listed in FINANCE_ALLOWED_EMAILS.
+
+    Any valid Supabase login passes require_authenticated_user, so personal
+    finance routes need this second check. With no list set, nobody gets in.
+    """
+    allowed = _finance_allowed_emails()
+    email = str(user.get("email") or "").strip().lower()
+    if not allowed or email not in allowed:
+        raise HTTPException(status_code=403, detail="This page is not available for this account.")
     return user

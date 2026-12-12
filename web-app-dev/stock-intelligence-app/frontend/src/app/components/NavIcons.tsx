@@ -35,3 +35,12 @@ export function IconSettings({ className = "w-5 h-5" }: IconProps) {
         </svg>
     );
 }
+
+export function IconFinance({ className = "w-5 h-5" }: IconProps) {
+    return (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3 7.5A2.5 2.5 0 015.5 5h12A1.5 1.5 0 0119 6.5V8M3 7.5v10A2.5 2.5 0 005.5 20h13a1.5 1.5 0 001.5-1.5V10a1.5 1.5 0 00-1.5-1.5H5.5A2.5 2.5 0 013 7.5z" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 14.25h.01" />
+        </svg>
+    );
+}

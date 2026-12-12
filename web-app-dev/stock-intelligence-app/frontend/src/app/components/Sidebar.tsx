@@ -9,6 +9,7 @@ import TradeCraftBrand from "./TradeCraftBrand";
 import TraderJourneyLine from "./TraderJourneyLine";
 import {
     IconDashboard,
+    IconFinance,
     IconHistory,
     IconSettings,
     IconWatchlist,
@@ -24,6 +25,7 @@ const navItems = [
     { label: "Dashboard", id: "dashboard" as const, path: "/", Icon: IconDashboard },
     { label: "Watchlist", id: "watchlist" as const, path: "/watchlist", Icon: IconWatchlist },
     { label: "History", id: "history" as const, path: "/history", Icon: IconHistory },
+    { label: "Finance", id: "finance" as const, path: "/finance", Icon: IconFinance },
     { label: "Settings", id: "settings" as const, path: "/settings", Icon: IconSettings },
 ];
 
@@ -43,7 +45,9 @@ export default function Sidebar() {
               ? "history"
               : pathname === "/settings"
                 ? "settings"
-                : "dashboard";
+                : pathname.startsWith("/finance")
+                  ? "finance"
+                  : "dashboard";
 
     return (
         <>

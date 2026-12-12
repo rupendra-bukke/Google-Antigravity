@@ -23,6 +23,7 @@ from routers.checkpoints import (
     run_checkpoint_for_all_symbols,
 )
 from routers.career_pulse import router as career_pulse_router
+from routers.finance import router as finance_router
 from services.career_pulse import ensure_today_career_pulse_on_startup, generate_career_pulse
 from services.market_data import is_nse_trading_day
 from services.keepalive import ping_supabase_auth, ping_upstash_redis
@@ -237,6 +238,7 @@ app.add_middleware(
 app.include_router(analyze_router)
 app.include_router(checkpoints_router)
 app.include_router(career_pulse_router)
+app.include_router(finance_router)
 
 
 def _require_cron_secret(x_checkpoint_cron_secret: str | None) -> None:

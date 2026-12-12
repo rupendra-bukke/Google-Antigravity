@@ -1,0 +1,317 @@
+/**
+ * Personal finance summary logic for the owner-only Finance page.
+ *
+ * Input: rows from the private Google Sheet, as {header: value} objects
+ * (sent by GET /api/v1/finance/data). Columns are found by header name, so
+ * the Sheet can gain or reorder columns. Dates arrive as yyyy-mm-dd text.
+ *
+ * No finance data lives in this file or anywhere in the repo.
+ */
+
+export type FinanceRow = Record<string, unknown>;
+
+export interface FinanceData {
+    asOf: string;
+    updatedAt?: string;
+    missingTabs?: string[];
+    friend?: FinanceRow[];
+    school?: FinanceRow[];
+    chitSets?: FinanceRow[];
+    chitPayments?: FinanceRow[];
+    emi?: FinanceRow[];
+    loans?: FinanceRow[];
+    loanPayments?: FinanceRow[];
+    debts?: FinanceRow[];
+    family?: FinanceRow[];
+    toCheck?: FinanceRow[];
+}
+
+export interface DueItem { kind: "Chit" | "School"; what: string; date: string; amount: number }
+export interface Emi {
+    id: string; name: string; purpose: string; type: string; account: string;
+    monthly: number; total: number; lastDate: string; left: string; status: string; flag: boolean;
+}
+export interface LoanPayment { date: string; type: string; amount: number }
+export interface Loan {
+    id: string; name: string; lender: string; type: string; start: string; principal: number;
+    repaid: number; interestPaid: number; rate: number; outstanding: number; monthlyInterest: number;
+    status: string; flag: boolean; payments: LoanPayment[];
+}
+export interface ChitInstalment {
+    id: string; no: number; due: string; expected: number; paid: number;
+    state: "Paid" | "Overdue" | "Partial" | "Upcoming";
+}
+export interface ChitSet {
+    id: string; name: string; monthly: number; commitment: number; paid: number; remaining: number;
+    count: number; paidCount: number; lastDate: string; prize: string; flag: boolean; inst: ChitInstalment[];
+}
+export interface Fee {
+    id: string; child: string; grade: string; type: string; dueDate: string; due: number; paid: number;
+    balance: number; status: "Paid" | "Partial" | "Due"; flag: boolean;
+}
+export interface Child { name: string; grade: string; due: number; paid: number; balance: number; fees: Fee[] }
+export interface LedgerEntry {
+    i: number; id: string; date: string; approx: boolean; person: string; type: string; desc: string;
+    credit: number; debit: number; flag: boolean; balance: number;
+}
+export interface Person { name: string; credit: number; debit: number; count: number }
+export interface FamilyEntry { id: string; date: string; what: string; due: number; received: number; flag: boolean }
+export interface Debt {
+    id: string; lender: string; type: string; settlement: number; paid: number; date: string;
+    payStatus: string; closure: string; noDues: string; flag: boolean;
+}
+export interface CheckItem {
+    id: string; sheet: string; row: string; field: string; value: string; question: string; answer: string; status: string;
+}
+
+export interface FinanceSummary {
+    today: string;
+    overdue: DueItem[];
+    dueSoon: DueItem[];
+    needsCheck: Record<string, number>;
+    emis: Emi[]; emiMonthly: number; insuranceMonthly: number; emiActiveCount: number;
+    loans: Loan[]; loanOutstanding: number; loanInterestMonthly: number;
+    chits: ChitSet[]; chitPaid: number; chitRemaining: number; chitCommitment: number; chitMonthly: number;
+    fees: Fee[]; children: Child[]; schoolOutstanding: number; schoolUndated: number;
+    ledger: LedgerEntry[]; friendCredit: number; friendDebit: number; friendNet: number; people: Person[];
+    family: FamilyEntry[]; familyDue: number; familyReceived: number; familyRemaining: number;
+    debts: Debt[]; debtsOpen: number;
+    checks: CheckItem[]; checksOpen: number;
+    monthlyOutflow: number; stillToPay: number; overdueAmount: number; flagTotal: number;
+}
+
+function norm(s: unknown): string {
+    return String(s ?? "").toLowerCase().replace(/\(₹\)|₹/g, "").replace(/[^a-z0-9]/g, "");
+}
+
+/** Value of the column whose header matches name, ignoring case, spaces and ₹. */
+export function get(row: FinanceRow, name: string): unknown {
+    const n = norm(name);
+    for (const k of Object.keys(row)) {
+        if (norm(k) === n) return row[k] ?? "";
+    }
+    return "";
+}
+
+export function num(v: unknown): number {
+    if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+    const x = parseFloat(String(v ?? "").replace(/[₹,\s]/g, ""));
+    return Number.isFinite(x) ? x : 0;
+}
+
+const str = (v: unknown): string => String(v ?? "").trim();
+const low = (v: unknown): string => str(v).toLowerCase();
+const yes = (v: unknown): boolean => /^y/.test(low(v));
+function isoDate(v: unknown): string {
+    const s = str(v);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
+}
+function addDays(iso: string, n: number): string {
+    const d = new Date(iso + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+}
+const sum = <T,>(items: T[], pick: (x: T) => number): number => items.reduce((a, x) => a + pick(x), 0);
+
+export function computeFinance(data: FinanceData): FinanceSummary {
+    const today = data.asOf;
+    const soon = addDays(today, 30);
+    const overdue: DueItem[] = [];
+    const dueSoon: DueItem[] = [];
+    const needsCheck: Record<string, number> = {};
+    const countFlags = (key: string, rows: FinanceRow[]) => {
+        needsCheck[key] = rows.filter((r) => yes(get(r, "Needs Check"))).length;
+    };
+
+    // EMI and insurance
+    const emiRows = data.emi ?? [];
+    countFlags("EMI", emiRows);
+    const emis: Emi[] = emiRows.map((r) => ({
+        id: str(get(r, "EMI ID")), name: str(get(r, "EMI / Lender")), purpose: str(get(r, "Purpose")),
+        type: str(get(r, "Type")) || "EMI", account: str(get(r, "Paid From Account")),
+        monthly: num(get(r, "Monthly Amount")), total: num(get(r, "Total Loan Amount")),
+        lastDate: isoDate(get(r, "Last EMI Date")), left: str(get(r, "EMIs Left")),
+        status: str(get(r, "Status")) || "Active", flag: yes(get(r, "Needs Check")),
+    }));
+    const activeEmi = emis.filter((e) => low(e.status) !== "closed");
+    const isInsurance = (e: Emi) => low(e.type) === "insurance";
+    const emiMonthly = sum(activeEmi.filter((e) => !isInsurance(e)), (e) => e.monthly);
+    const insuranceMonthly = sum(activeEmi.filter(isInsurance), (e) => e.monthly);
+    const emiActiveCount = activeEmi.filter((e) => !isInsurance(e)).length;
+
+    // Loans: repayments come from Loan Payments when that tab has rows for the loan
+    const lp = data.loanPayments ?? [];
+    const loanRows = data.loans ?? [];
+    countFlags("Loans", loanRows);
+    const loans: Loan[] = loanRows.map((r) => {
+        const id = str(get(r, "Loan ID"));
+        const pays = lp.filter((p) => str(get(p, "Loan ID")) === id);
+        const principal = num(get(r, "Original Principal"));
+        let repaid = num(get(r, "Principal Repaid"));
+        let interestPaid = num(get(r, "Interest Paid"));
+        if (pays.length) {
+            repaid = sum(pays.filter((p) => /principal/.test(low(get(p, "Type")))), (p) => num(get(p, "Amount")));
+            interestPaid = sum(pays.filter((p) => /interest/.test(low(get(p, "Type")))), (p) => num(get(p, "Amount")));
+        }
+        let rate = num(get(r, "Interest Rate (per month)"));
+        if (rate > 1) rate = rate / 100;
+        const status = str(get(r, "Status")) || "Active";
+        const outstanding = Math.max(principal - repaid, 0);
+        const closed = low(status) === "closed" || outstanding === 0;
+        return {
+            id, name: str(get(r, "Loan Name")), lender: str(get(r, "Lender")), type: str(get(r, "Loan Type")),
+            start: isoDate(get(r, "Start Date")), principal, repaid, interestPaid, rate, outstanding,
+            monthlyInterest: closed ? 0 : Math.round(outstanding * rate), status, flag: yes(get(r, "Needs Check")),
+            payments: pays.map((p) => ({ date: isoDate(get(p, "Date")), type: str(get(p, "Type")), amount: num(get(p, "Amount")) })),
+        };
+    });
+    const loanOutstanding = sum(loans, (l) => l.outstanding);
+    const loanInterestMonthly = sum(loans, (l) => l.monthlyInterest);
+
+    // Chits: paid amounts come from Chit Payments
+    const cp = data.chitPayments ?? [];
+    countFlags("Chit Sets", data.chitSets ?? []);
+    countFlags("Chit Payments", cp);
+    const chits: ChitSet[] = (data.chitSets ?? []).map((r) => {
+        const id = str(get(r, "Chit Set ID"));
+        const monthly = num(get(r, "Monthly Payment"));
+        const commitment = num(get(r, "Total Commitment")) || monthly * num(get(r, "Tenure (Months)"));
+        const inst: ChitInstalment[] = cp
+            .filter((p) => str(get(p, "Chit Set ID")) === id)
+            .map((p) => {
+                const expected = num(get(p, "Expected Amount")) || monthly;
+                const paid = num(get(p, "Paid Amount"));
+                const due = isoDate(get(p, "Due Date"));
+                let state: ChitInstalment["state"] = "Upcoming";
+                if (expected > 0 && paid >= expected) state = "Paid";
+                else if (due && due < today) state = "Overdue";
+                else if (paid > 0) state = "Partial";
+                return { id: str(get(p, "Payment ID")), no: num(get(p, "Instalment No")), due, expected, paid, state };
+            })
+            .sort((a, b) => a.no - b.no);
+        const paidTotal = sum(inst, (p) => p.paid);
+        const set: ChitSet = {
+            id, name: str(get(r, "Chit Set")), monthly, commitment, paid: paidTotal,
+            remaining: Math.max(commitment - paidTotal, 0), count: inst.length,
+            paidCount: inst.filter((p) => p.state === "Paid").length, lastDate: isoDate(get(r, "Last Instalment Date")),
+            prize: str(get(r, "Prize Taken")), flag: yes(get(r, "Needs Check")), inst,
+        };
+        for (const p of inst) {
+            const left = Math.max(p.expected - p.paid, 0);
+            const what = `${set.name} #${p.no}`;
+            if (p.state === "Overdue") overdue.push({ kind: "Chit", what, date: p.due, amount: left });
+            else if (p.state !== "Paid" && p.due && p.due <= soon) dueSoon.push({ kind: "Chit", what, date: p.due, amount: left });
+        }
+        return set;
+    });
+    const chitPaid = sum(chits, (c) => c.paid);
+    const chitRemaining = sum(chits, (c) => c.remaining);
+    const chitCommitment = sum(chits, (c) => c.commitment);
+    const chitMonthly = sum(chits.filter((c) => c.remaining > 0), (c) => c.monthly);
+
+    // School fees
+    const sf = data.school ?? [];
+    countFlags("School Fees", sf);
+    const fees: Fee[] = sf.map((r) => {
+        const due = num(get(r, "Amount Due"));
+        const paid = num(get(r, "Paid Amount"));
+        const balance = Math.max(due - paid, 0);
+        const dueDate = isoDate(get(r, "Due Date"));
+        const f: Fee = {
+            id: str(get(r, "Fee ID")), child: str(get(r, "Child")) || "Child", grade: str(get(r, "Grade")),
+            type: str(get(r, "Fee Type")), dueDate, due, paid, balance,
+            status: balance === 0 ? "Paid" : paid > 0 ? "Partial" : "Due", flag: yes(get(r, "Needs Check")),
+        };
+        const what = `${f.child} ${f.type}`;
+        if (balance > 0 && dueDate && dueDate < today) overdue.push({ kind: "School", what, date: dueDate, amount: balance });
+        else if (balance > 0 && dueDate && dueDate <= soon) dueSoon.push({ kind: "School", what, date: dueDate, amount: balance });
+        return f;
+    });
+    const children: Child[] = [];
+    for (const f of fees) {
+        let c = children.find((x) => x.name === f.child);
+        if (!c) {
+            c = { name: f.child, grade: f.grade, due: 0, paid: 0, balance: 0, fees: [] };
+            children.push(c);
+        }
+        c.due += f.due; c.paid += f.paid; c.balance += f.balance; c.fees.push(f);
+    }
+    const schoolOutstanding = sum(fees, (f) => f.balance);
+    const schoolUndated = fees.filter((f) => f.balance > 0 && !f.dueDate).length;
+
+    // Friend ledger: running balance = credit - debit, in date order
+    const fl = data.friend ?? [];
+    countFlags("Friend Ledger", fl);
+    let running = 0;
+    const ledger: LedgerEntry[] = fl
+        .map((r, i) => ({
+            i, id: str(get(r, "Transaction ID")), date: isoDate(get(r, "Date")), approx: yes(get(r, "Date Is Approx")),
+            person: str(get(r, "Person")), type: str(get(r, "Type")), desc: str(get(r, "Description")),
+            credit: num(get(r, "Credit")), debit: num(get(r, "Debit")), flag: yes(get(r, "Needs Check")), balance: 0,
+        }))
+        .sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999") || a.i - b.i)
+        .map((t) => {
+            running += t.credit - t.debit;
+            return { ...t, balance: running };
+        });
+    const friendCredit = sum(ledger, (t) => t.credit);
+    const friendDebit = sum(ledger, (t) => t.debit);
+    const people: Person[] = [];
+    for (const t of ledger) {
+        const name = t.person || "Unknown";
+        let p = people.find((x) => x.name === name);
+        if (!p) {
+            p = { name, credit: 0, debit: 0, count: 0 };
+            people.push(p);
+        }
+        p.credit += t.credit; p.debit += t.debit; p.count++;
+    }
+
+    // Family (Phupa tab)
+    const fam = data.family ?? [];
+    countFlags("Phupa", fam);
+    const family: FamilyEntry[] = fam.map((r) => ({
+        id: str(get(r, "Entry ID")), date: isoDate(get(r, "Date")), what: str(get(r, "Description / Category")),
+        due: num(get(r, "Amount Due")), received: num(get(r, "Amount Received")), flag: yes(get(r, "Needs Check")),
+    }));
+    const familyDue = sum(family, (x) => x.due);
+    const familyReceived = sum(family, (x) => x.received);
+
+    // Debt settlements
+    const ds = data.debts ?? [];
+    countFlags("Debt Settlements", ds);
+    const debts: Debt[] = ds.map((r) => ({
+        id: str(get(r, "Debt ID")), lender: str(get(r, "Bank / Lender")), type: str(get(r, "Liability Type")),
+        settlement: num(get(r, "Settlement Amount")), paid: num(get(r, "Paid Amount")), date: isoDate(get(r, "Settlement Date")),
+        payStatus: str(get(r, "Payment Status")), closure: str(get(r, "Closure Status")),
+        noDues: str(get(r, "No-Dues Status")), flag: yes(get(r, "Needs Check")),
+    }));
+    const debtsOpen = debts.filter((d) => !/^(closed|confirmed|received|yes)/.test(low(d.noDues))).length;
+
+    // To Check list
+    const checks: CheckItem[] = (data.toCheck ?? []).map((r) => ({
+        id: str(get(r, "Check ID")), sheet: str(get(r, "Sheet")), row: str(get(r, "Row ID")), field: str(get(r, "Field")),
+        value: str(get(r, "Value Now (best guess)")), question: str(get(r, "Question")),
+        answer: str(get(r, "Your Answer")), status: str(get(r, "Status")) || "Open",
+    }));
+    const checksOpen = checks.filter((c) => !/^(done|closed|resolved|fixed)/.test(low(c.status))).length;
+
+    overdue.sort((a, b) => a.date.localeCompare(b.date));
+    dueSoon.sort((a, b) => a.date.localeCompare(b.date));
+
+    return {
+        today, overdue, dueSoon, needsCheck,
+        emis, emiMonthly, insuranceMonthly, emiActiveCount,
+        loans, loanOutstanding, loanInterestMonthly,
+        chits, chitPaid, chitRemaining, chitCommitment, chitMonthly,
+        fees, children, schoolOutstanding, schoolUndated,
+        ledger, friendCredit, friendDebit, friendNet: friendCredit - friendDebit, people,
+        family, familyDue, familyReceived, familyRemaining: familyDue - familyReceived,
+        debts, debtsOpen,
+        checks, checksOpen,
+        monthlyOutflow: emiMonthly + insuranceMonthly + chitMonthly + loanInterestMonthly,
+        stillToPay: chitRemaining + loanOutstanding + schoolOutstanding,
+        overdueAmount: sum(overdue, (x) => x.amount),
+        flagTotal: Object.values(needsCheck).reduce((a, n) => a + n, 0),
+    };
+}
