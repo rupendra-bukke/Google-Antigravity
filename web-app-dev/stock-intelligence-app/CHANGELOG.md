@@ -11,6 +11,10 @@ Version format:
 
 ## Unreleased
 
+### Added
+- Owner-only **Finance** page in the left menu (Overview, EMI & Loans, Chits, School, People, To Check). Reads a private Google Sheet through a read-only service account; only emails in `FINANCE_ALLOWED_EMAILS` can open it. Merged to `main` on 2026-12-12 (PR #13); give it a version number at the next release. Guide: `FINANCE_PAGE.md`.
+- `FINANCE_PAGE.md` documentation.
+
 ### Changed
 - Dev preview `v2026.11.09-05`: dashboard price card shows the session move as an area chart, recent candles, RSI, band position, and the day range. Not on production yet.
 - Dev preview `v2026.11.09-04`: quieter trading-desk colors (slate panels, blue actions, market green and red). Not on production yet.

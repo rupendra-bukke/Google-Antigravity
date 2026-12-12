@@ -1,0 +1,275 @@
+# Finance Page (owner-only)
+
+Use this when you want to understand, set up, use, change or fix the **Finance** page in Trade-Craft.
+
+The Finance page shows your personal finance dashboard inside the same app, under **Finance** in the left menu. The data stays in your private Google Sheet. The app only reads it.
+
+Last updated: 2026-12-12
+
+> This repo is public. Never put finance data, amounts, the Sheet ID, email addresses, the service account email or key contents in this file or anywhere in the repo. They live only in Render settings and in your Google account.
+
+---
+
+## 1) What the page shows
+
+Six tabs:
+
+| Tab | What you see |
+|-----|--------------|
+| **Overview** | Headline numbers (monthly outflow, still to pay, overdue, open questions), a monthly split bar (EMIs, insurance, chits, loan interest), and a balance line |
+| **EMI & Loans** | Every EMI and insurance with monthly amount, last EMI date and EMIs left. Loans with principal repaid, interest paid and what is still outstanding |
+| **Chits** | Each chit set with instalments paid, overdue and upcoming |
+| **School** | Fees per child and grade: due, paid, balance, and status (Paid, Partial, Due) |
+| **People** | Friend ledger with a running balance per person, family entries, and debt settlements |
+| **To Check** | Open questions from the Sheet's To Check tab, with the value the Sheet has now |
+
+Top right: **Refresh** reads the Sheet again straight away.
+
+Memory trick:
+- "Sheet is the truth, page is the view"
+
+---
+
+## 2) How it works end to end
+
+```text
+Google Sheet (private)
+   │  shared as Viewer with one service account
+   ▼
+Render backend  ── GET /api/v1/finance/data
+   │  1. Supabase login check (any valid user)
+   │  2. Owner check: email must be in FINANCE_ALLOWED_EMAILS
+   │  3. Reads all finance tabs in ONE Sheets API call (read-only)
+   │  4. Keeps the result in memory for 60 seconds
+   ▼
+Vercel frontend  ── /finance page
+   │  authedFetch sends your Supabase token
+   │  financeCompute.ts turns rows into totals, due dates and flags
+   ▼
+Six tabs on screen
+```
+
+Key points:
+
+- **Read-only.** The service account has the `spreadsheets.readonly` scope and Viewer access. The app can never change the Sheet.
+- **One call per read.** All tabs come back in one `values:batchGet` request, so a page load costs one Google API call.
+- **60-second cache.** The backend reuses the last read for 60 seconds. **Refresh** skips the cache (`?refresh=true`).
+- **No browser caching.** The route sends `Cache-Control: no-store`, so finance data is not kept by the browser.
+- **Dates.** The backend asks Google for raw values. Any number in a column whose header contains "date" is turned into `yyyy-mm-dd`.
+- **Rows.** Row 1 of each tab is the header row. A row with an empty first cell is skipped.
+- **Times** shown on the page ("updated at") are in IST.
+
+### Code files
+
+| File | Role |
+|------|------|
+| `backend/services/finance_sheet.py` | Tab list (`TABS`), Google sign-in with the service account, one-call read, 60s cache, date conversion |
+| `backend/routers/finance.py` | Route `GET /api/v1/finance/data`, owner-only for every route in the file |
+| `backend/services/auth_guard.py` | `require_finance_owner`: checks the email against `FINANCE_ALLOWED_EMAILS` |
+| `backend/config.py` | Reads the three `FINANCE_*` / `GOOGLE_*` settings |
+| `backend/requirements.txt` | Adds `google-auth` and `requests` |
+| `frontend/src/lib/financeCompute.ts` | All the maths: totals, overdue, due in the next 30 days, running balances, flags |
+| `frontend/src/app/finance/page.tsx` | The page and its six tabs |
+| `frontend/src/app/components/Sidebar.tsx` + `NavIcons.tsx` | The **Finance** menu item and wallet icon |
+
+---
+
+## 3) One-time setup
+
+Do this once per backend (dev and prod use the same Sheet and the same key).
+
+### 3.1 Google Cloud
+
+1. Open Google Cloud Console and pick (or create) a project.
+2. **APIs & Services → Library →** enable **Google Sheets API**.
+3. **IAM & Admin → Service Accounts → Create service account.** Give it a clear name (for example "finance reader"). It needs **no** project roles.
+4. Open the service account → **Keys → Add key → JSON.** A key file downloads. Keep it safe and never commit it.
+5. Copy the service account's email address (it ends in `iam.gserviceaccount.com`).
+
+### 3.2 Google Sheet
+
+1. Open your finance Sheet → **Share.**
+2. Paste the service account email, choose **Viewer**, untick "Notify people", share.
+3. Do **not** use "Anyone with the link" or "Publish to web".
+
+### 3.3 Render (backend settings)
+
+Add these on **both** services (`stock-intelligence-api-dev` and `stock-intelligence-api`):
+
+| Variable | What it holds |
+|----------|---------------|
+| `FINANCE_SHEET_ID` | The long ID in the Sheet's link, between `/d/` and `/edit` |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | The whole JSON key file, pasted as one value |
+| `FINANCE_ALLOWED_EMAILS` | Email(s) allowed to open Finance. Comma-separated, for example `a@example.com,b@example.com`. Must match the Supabase login email |
+
+Also on Render:
+
+- `stock-intelligence-api-dev` → **Settings → Branch = `dev`** (so the dev backend follows the dev branch, as in `BRANCH_DEPLOY_FLOW.md`).
+- `stock-intelligence-api` → **Branch = `main`**.
+
+Saving a setting makes Render redeploy that service.
+
+### 3.4 Supabase
+
+- **Authentication → Sign In / Providers → turn off "Allow new users to sign up".** Any Supabase user passes the normal login check, so this keeps strangers from creating accounts. The owner check still blocks them from Finance either way.
+
+### 3.5 Vercel
+
+Nothing new. The page uses the existing `BACKEND_URL` (Preview → dev backend, Production → prod backend).
+
+Memory trick:
+- "Enable, Account, Key, Share, Settings" (E-A-K-S-S)
+
+---
+
+## 4) Day-to-day use
+
+1. Edit the Google Sheet as usual (phone or desktop).
+2. Open **Finance** in the app.
+3. Changes show within about **60 seconds**, or straight away with **Refresh**.
+4. Answer open questions in the Sheet's **To Check** tab (fill **Your Answer**, set **Status** to Done). The count on the page goes down.
+
+You never need to redeploy for data changes. Redeploy only for code changes.
+
+---
+
+## 5) The Sheet contract
+
+The code depends on **tab names** and **column headers**. Everything else (order of columns, extra columns, formatting, colours, extra tabs) can change freely.
+
+Header matching is forgiving: case, spaces, punctuation and the ₹ sign are ignored. So `Monthly Amount (₹)` and `monthly amount` both match `Monthly Amount`.
+
+### Tabs (must exist with these exact names)
+
+| Key in code | Tab name in the Sheet |
+|-------------|-----------------------|
+| `friend` | `Friend Ledger` |
+| `school` | `School Fees` |
+| `chitSets` | `Chit Sets` |
+| `chitPayments` | `Chit Payments` |
+| `emi` | `EMI` |
+| `loans` | `Loans` |
+| `loanPayments` | `Loan Payments` |
+| `debts` | `Debt Settlements` |
+| `family` | `Phupa` (shown on the page as "Family") |
+| `toCheck` | `To Check` |
+
+**Renaming or deleting any of these tabs breaks the whole read** (Google rejects the one combined request). Rename it back, or change `TABS` in `finance_sheet.py`.
+
+### Columns the page reads
+
+| Tab | Columns |
+|-----|---------|
+| EMI | EMI ID, EMI / Lender, Purpose, Type, Paid From Account, Monthly Amount, Total Loan Amount, Last EMI Date, EMIs Left, Status, Needs Check |
+| Loans | Loan ID, Loan Name, Lender, Loan Type, Start Date, Original Principal, Principal Repaid, Interest Paid, Interest Rate (per month), Status, Needs Check |
+| Loan Payments | Loan ID, Date, Type, Amount |
+| Chit Sets | Chit Set ID, Chit Set, Monthly Payment, Total Commitment, Tenure (Months), Last Instalment Date, Prize Taken, Needs Check |
+| Chit Payments | Payment ID, Chit Set ID, Instalment No, Expected Amount, Paid Amount, Due Date |
+| School Fees | Fee ID, Child, Grade, Fee Type, Amount Due, Paid Amount, Due Date, Needs Check |
+| Friend Ledger | Transaction ID, Date, Date Is Approx, Person, Type, Description, Credit, Debit, Needs Check |
+| Phupa (Family) | Entry ID, Date, Description / Category, Amount Due, Amount Received, Needs Check |
+| Debt Settlements | Debt ID, Bank / Lender, Liability Type, Settlement Amount, Paid Amount, Settlement Date, Payment Status, Closure Status, No-Dues Status, Needs Check |
+| To Check | Check ID, Sheet, Row ID, Field, Value Now (best guess), Question, Your Answer, Status |
+
+A missing column does not crash the page. Its value is read as empty or 0, so totals can quietly go wrong. Check the numbers after renaming a header.
+
+### Values the maths looks at
+
+| Column | Rule |
+|--------|------|
+| Needs Check | Anything starting with "Y" (Yes, Y, yes) counts as flagged |
+| EMI → Type | `Insurance` is counted as insurance, everything else as EMI |
+| EMI / Loans → Status | `Closed` drops it from monthly outflow. Empty means Active |
+| Loan Payments → Type | Text containing "principal" adds to principal repaid. Text containing "interest" adds to interest paid. If a loan has payments here, these replace the Principal Repaid / Interest Paid columns on Loans |
+| Loans → Interest Rate (per month) | `1.5` and `0.015` both mean 1.5% |
+| Chit Payments | Paid when Paid Amount ≥ Expected Amount. Overdue when the due date has passed and it is not fully paid. Due soon = within 30 days |
+| To Check → Status | Starts with Done, Closed, Resolved or Fixed = answered. Anything else (or empty) = open |
+| Any "date" column | Use real Sheet dates, not text, so they convert cleanly |
+
+### Safe vs needs a code change
+
+| Change in the Sheet | Code change? |
+|---------------------|--------------|
+| Add, edit or delete rows | No |
+| Add a new column the page does not use | No |
+| Reorder columns | No |
+| Add a new tab the page does not use | No |
+| Change formatting, colours, formulas | No |
+| Rename a header the page reads | **Yes** (or keep the old name) |
+| Rename or delete a tab in the list above | **Yes** (or rename it back) |
+| Want a new tab or column shown on the page | **Yes** (see section 6) |
+
+---
+
+## 6) Adding a new tab or column to the page
+
+Work on `dev` as usual (`BRANCH_DEPLOY_FLOW.md`).
+
+### New column on an existing tab
+
+1. Add the column in the Sheet.
+2. In `frontend/src/lib/financeCompute.ts`, read it with `get(row, "Header Name")` (use `num(...)` for amounts). Add it to the matching type and summary.
+3. Show it in the right tab component in `frontend/src/app/finance/page.tsx`.
+4. No backend change: the backend already sends every column of each tab.
+
+### New tab
+
+1. Add the tab in the Sheet (row 1 = headers).
+2. In `backend/services/finance_sheet.py`, add one line to `TABS`, for example `"travel": "Travel"`.
+3. In `financeCompute.ts`, add the key to `FinanceData` and compute what you need.
+4. Show it in `page.tsx` (an existing tab, or a new entry in the tab list at the top of the file).
+5. Push to `dev`, test, then release.
+
+Keep it free-tier safe: still one Sheets call per read, still cached.
+
+---
+
+## 7) Release flow for Finance changes
+
+Same as every feature (`BRANCH_DEPLOY_FLOW.md`, `RELEASE_RUNBOOK.md`):
+
+1. `git checkout dev` and `git pull origin dev`.
+2. Make the change, commit, `git push origin dev`.
+3. Check the dev app badge shows `DEV | <new sha>`. If it is stuck, see section 4.1 of `BRANCH_DEPLOY_FLOW.md` (Vercel rate limit).
+4. Test Finance on the dev app with your account, and check another account still sees "This page is not available for this account."
+5. If you added a backend setting, add it on the **prod** Render service before releasing.
+6. Open a PR `dev -> main`, review, merge. Add the CHANGELOG entry and bump the version as usual.
+
+---
+
+## 8) Troubleshooting
+
+| What you see | Likely cause | Fix |
+|--------------|--------------|-----|
+| "This page is not available for this account." | Your login email is not in `FINANCE_ALLOWED_EMAILS`, or the list is empty | Add the email on that Render service (exact login email, comma-separated) |
+| "Finance data source is not configured." | `FINANCE_SHEET_ID` or `GOOGLE_SERVICE_ACCOUNT_JSON` missing on that service | Add both on Render (dev and prod are separate) |
+| "Finance data source is not configured correctly." | The JSON key was pasted broken (cut off, extra quotes) | Paste the whole key file again as one value |
+| "Google Sheets refused access. Check the Sheet is shared with the service account." | Sheet not shared with the service account, wrong Sheet ID, or Sheets API not enabled | Share as Viewer, check the ID, enable the API |
+| "Google Sheets returned an error. Please retry." | Usually a tab in the list was renamed or deleted | Rename it back, or update `TABS` |
+| "Could not reach Google Sheets. Please retry." | Network hiccup | Press Refresh |
+| Page loads slowly or fails the first time | Render free tier was asleep (cold start, about a minute) | Wait and press Refresh |
+| A total looks wrong | A header was renamed, a date is stored as text, or a Status/Type value is spelled differently | Check section 5 |
+| "Missing tabs in the Sheet: …" banner | Google returned fewer tabs than expected | Check the tab names in section 5 |
+| Finance works on prod but not dev (or the other way) | Settings differ between the two Render services, or dev is not on branch `dev` | Compare settings and the branch on both services |
+
+Quick backend checks:
+
+- Dev API health: `https://stock-intelligence-api-dev.onrender.com/health`
+- Prod API health: `https://stock-intelligence-api.onrender.com/health`
+- `GET /api/v1/finance/data` without a login should return **401** (when `AUTH_REQUIRED=true`). With a non-owner login it should return **403**.
+
+---
+
+## 9) Security notes
+
+- **Two locks:** a valid Supabase login **and** an email in `FINANCE_ALLOWED_EMAILS`. With no list set, nobody gets in.
+- **Read-only access:** Viewer on one Sheet, read-only scope. The app cannot edit or delete anything in Google.
+- **Secrets live only in Render.** Never in the repo, `.env.example` (placeholders only), GitHub issues or PR text.
+- **Keep Supabase sign-ups off.**
+- **Rotate the key** if it is ever exposed: create a new JSON key, paste it into `GOOGLE_SERVICE_ACCOUNT_JSON` on both services, then delete the old key in Google Cloud.
+- **Stop access completely:** remove the service account from the Sheet's sharing, or disable the service account.
+- **No finance files in this repo.** Keep workbooks in Google Drive, not in any branch (the repo is public).
+- **Browser:** responses are `no-store`, so the browser does not keep a copy.
+
+Memory trick:
+- "Login + List + Viewer = safe"
