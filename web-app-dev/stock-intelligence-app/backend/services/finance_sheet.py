@@ -24,6 +24,7 @@ from config import settings
 TABS: dict[str, str] = {
     "friend": "Friend Ledger",
     "school": "School Fees",
+    "schoolPayments": "School Payments",
     "chitSets": "Chit Sets",
     "chitPayments": "Chit Payments",
     "emi": "EMI",
@@ -33,6 +34,10 @@ TABS: dict[str, str] = {
     "family": "Phupa",
     "toCheck": "To Check",
 }
+
+# Tabs the page can live without. If one is missing, the page still loads and
+# lists it under missingTabs. Every other tab must exist.
+OPTIONAL_TABS = {"schoolPayments"}
 
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
 CACHE_SECONDS = 60
@@ -103,23 +108,34 @@ async def read_finance(force: bool = False) -> dict:
         raise HTTPException(status_code=503, detail="Finance data source is not configured.")
 
     token = await asyncio.to_thread(_access_token)
-    params: list[tuple[str, str]] = [("ranges", _quote_tab(name)) for name in TABS.values()]
-    params += [
-        ("valueRenderOption", "UNFORMATTED_VALUE"),
-        ("dateTimeRenderOption", "SERIAL_NUMBER"),
-    ]
     url = f"https://sheets.googleapis.com/v4/spreadsheets/{settings.finance_sheet_id}/values:batchGet"
 
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(url, params=params, headers={"Authorization": f"Bearer {token}"})
-    except httpx.HTTPError:
-        raise HTTPException(status_code=502, detail="Could not reach Google Sheets. Please retry.")
+    async def fetch(tab_keys: list[str]) -> httpx.Response:
+        params: list[tuple[str, str]] = [("ranges", _quote_tab(TABS[k])) for k in tab_keys]
+        params += [
+            ("valueRenderOption", "UNFORMATTED_VALUE"),
+            ("dateTimeRenderOption", "SERIAL_NUMBER"),
+        ]
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                return await client.get(url, params=params, headers={"Authorization": f"Bearer {token}"})
+        except httpx.HTTPError:
+            raise HTTPException(status_code=502, detail="Could not reach Google Sheets. Please retry.")
+
+    keys = list(TABS)
+    missing: list[str] = []
+    resp = await fetch(keys)
+    if resp.status_code == 400:
+        # Google rejects the whole call when one tab is missing. Retry without
+        # the optional tabs so the page still loads.
+        missing = [TABS[k] for k in keys if k in OPTIONAL_TABS]
+        keys = [k for k in keys if k not in OPTIONAL_TABS]
+        resp = await fetch(keys)
 
     if resp.status_code in (401, 403, 404):
         raise HTTPException(status_code=502, detail="Google Sheets refused access. Check the Sheet is shared with the service account.")
     if resp.status_code >= 400:
-        raise HTTPException(status_code=502, detail="Google Sheets returned an error. Please retry.")
+        raise HTTPException(status_code=502, detail="Google Sheets returned an error. A tab may have been renamed. Please check the tab names.")
 
     value_ranges = resp.json().get("valueRanges", [])
     now = datetime.now(IST)
@@ -127,12 +143,14 @@ async def read_finance(force: bool = False) -> dict:
         "asOf": now.date().isoformat(),
         "updatedAt": now.strftime("%d %b %Y, %H:%M"),
         "tz": "Asia/Kolkata",
-        "missingTabs": [],
+        "missingTabs": missing,
     }
-    for i, (key, name) in enumerate(TABS.items()):
+    for key in TABS:
+        data[key] = []
+    for i, key in enumerate(keys):
         values = value_ranges[i].get("values", []) if i < len(value_ranges) else []
         if i >= len(value_ranges):
-            data["missingTabs"].append(name)
+            data["missingTabs"].append(TABS[key])
         data[key] = rows_from_values(values)
 
     _cache.update(at=time.time(), data=data)

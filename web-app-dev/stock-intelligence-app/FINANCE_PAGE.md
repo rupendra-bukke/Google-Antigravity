@@ -4,7 +4,7 @@ Use this when you want to understand, set up, use, change or fix the **Finance**
 
 The Finance page shows your personal finance dashboard inside the same app, under **Finance** in the left menu. The data stays in your private Google Sheet. The app only reads it.
 
-Last updated: 2026-12-12
+Last updated: 2026-12-13
 
 > This repo is public. Never put finance data, amounts, the Sheet ID, email addresses, the service account email or key contents in this file or anywhere in the repo. They live only in Render settings and in your Google account.
 
@@ -18,9 +18,9 @@ Six tabs:
 |-----|--------------|
 | **Overview** | Headline numbers (monthly outflow, still to pay, overdue, open questions), a monthly split bar (EMIs, insurance, chits, loan interest), and a balance line |
 | **EMI & Loans** | Every EMI and insurance with monthly amount, last EMI date and EMIs left. Loans with principal repaid, interest paid and what is still outstanding |
-| **Chits** | Each chit set with instalments paid, overdue and upcoming |
-| **School** | Fees per child and grade: due, paid, balance, and status (Paid, Partial, Due) |
-| **People** | Friend ledger with a running balance per person, family entries, and debt settlements |
+| **Chits** | Each chit set with instalments paid, overdue and upcoming, closed sets, and what is still to pay month by month |
+| **School** | Total fees, paid, still to pay, and money paid to the school but not yet split between the children. Fees per child with status (Paid, Partial, Due). Every lump-sum payment to the school, grouped by academic year |
+| **People** | Friend ledger with a running balance per person and what the balance means, family entries grouped as owed, received and kept separate, and debt settlements |
 | **To Check** | Open questions from the Sheet's To Check tab, with the value the Sheet has now |
 
 Top right: **Refresh** reads the Sheet again straight away.
@@ -145,6 +145,7 @@ Header matching is forgiving: case, spaces, punctuation and the ₹ sign are ign
 |-------------|-----------------------|
 | `friend` | `Friend Ledger` |
 | `school` | `School Fees` |
+| `schoolPayments` | `School Payments` (optional, see below) |
 | `chitSets` | `Chit Sets` |
 | `chitPayments` | `Chit Payments` |
 | `emi` | `EMI` |
@@ -156,6 +157,8 @@ Header matching is forgiving: case, spaces, punctuation and the ₹ sign are ign
 
 **Renaming or deleting any of these tabs breaks the whole read** (Google rejects the one combined request). Rename it back, or change `TABS` in `finance_sheet.py`.
 
+The one exception is `School Payments`, listed in `OPTIONAL_TABS`. If it is missing, the backend reads the other tabs again without it, and the page shows a "Missing tabs" note instead of failing.
+
 ### Columns the page reads
 
 | Tab | Columns |
@@ -165,7 +168,8 @@ Header matching is forgiving: case, spaces, punctuation and the ₹ sign are ign
 | Loan Payments | Loan ID, Date, Type, Amount |
 | Chit Sets | Chit Set ID, Chit Set, Monthly Payment, Total Commitment, Tenure (Months), Last Instalment Date, Prize Taken, Needs Check |
 | Chit Payments | Payment ID, Chit Set ID, Instalment No, Expected Amount, Paid Amount, Due Date |
-| School Fees | Fee ID, Child, Grade, Fee Type, Amount Due, Paid Amount, Due Date, Needs Check |
+| School Fees | Fee ID, Child, Grade, Academic Year, Fee Type, Amount Due, Paid Amount, Due Date, Needs Check |
+| School Payments | Payment ID, Date, Academic Year, Amount, Payment Method, Split Note, Needs Check |
 | Friend Ledger | Transaction ID, Date, Date Is Approx, Person, Type, Description, Credit, Debit, Needs Check |
 | Phupa (Family) | Entry ID, Date, Description / Category, Amount Due, Amount Received, Needs Check |
 | Debt Settlements | Debt ID, Bank / Lender, Liability Type, Settlement Amount, Paid Amount, Settlement Date, Payment Status, Closure Status, No-Dues Status, Needs Check |
@@ -183,6 +187,13 @@ A missing column does not crash the page. Its value is read as empty or 0, so to
 | Loan Payments → Type | Text containing "principal" adds to principal repaid. Text containing "interest" adds to interest paid. If a loan has payments here, these replace the Principal Repaid / Interest Paid columns on Loans |
 | Loans → Interest Rate (per month) | `1.5` and `0.015` both mean 1.5% |
 | Chit Payments | Paid when Paid Amount ≥ Expected Amount. Overdue when the due date has passed and it is not fully paid. Due soon = within 30 days |
+| Chit Sets | A set is shown as Closed when it has instalment rows and nothing is left to pay. Otherwise it shows the next unpaid due date |
+| Chit Payments → still to pay by month | Unpaid instalments are grouped by month and joined into runs of back-to-back months with the same total (for example "Jan to Aug, same amount each month") |
+| Friend Ledger → Credit / Debit | Credit = money spent for you or received by you. Debit = money you paid back, gave, or adjusted. Balance = credit minus debit. A negative balance means you paid more than you owed |
+| Friend Ledger → Date | Rows may have no date (for example opening adjustments). An undated row keeps its place in Sheet order and uses the date of the row above it for the running balance |
+| Phupa (Family) | A row with Amount Due is "owed to you", a row with Amount Received is "received", and a row with neither is shown as "kept separate" with its notes and is not counted. Text numbers such as "2500" are read as numbers |
+| School Fees → Paid Amount | The school's split of your lump sums onto that fee row. Per child: paid = sum of these, remaining = Amount Due minus Paid Amount |
+| School Payments | One row per lump sum you paid the school. For each academic year that has payments here: not yet split = payments minus the Paid Amount on that year's fee rows. "Still to pay" for school = fee balances minus any not-yet-split money. Years with no payment rows are ignored. Negative means the school split more than the payments listed (a payment is missing from this tab) |
 | To Check → Status | Starts with Done, Closed, Resolved or Fixed = answered. Anything else (or empty) = open |
 | Any "date" column | Use real Sheet dates, not text, so they convert cleanly |
 

@@ -83,8 +83,21 @@ function Bar({ pct }: { pct: number }) {
     );
 }
 
+/** "2027-01" as "Jan 2027". */
+function fmtMonth(ym: string): string {
+    return new Date(ym + "-01T00:00:00Z").toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+/** Friend ledger balance in plain words. Negative means you paid more than you owed. */
+function ledgerHint(net: number): string {
+    if (net < 0) return "You paid this much more than you owed";
+    if (net > 0) return "You still owe this";
+    return "Settled";
+}
+
 function BalanceLine({ points }: { points: LedgerEntry[] }) {
-    const dated = points.filter((p) => p.date);
+    // Rows with no date sit after the row above them (sortDate), so the line matches the Sheet's balance.
+    const dated = points.filter((p) => p.sortDate);
     if (dated.length < 2) return <Empty text="Not enough dated entries for a chart." />;
     const w = 600, h = 140, pad = 8;
     const vals = dated.map((p) => p.balance);
@@ -100,8 +113,8 @@ function BalanceLine({ points }: { points: LedgerEntry[] }) {
                 <path d={path} fill="none" stroke="#2962ff" strokeWidth={2} vectorEffect="non-scaling-stroke" />
             </svg>
             <div className="flex justify-between text-[11px] text-terminal-muted">
-                <span>{fmtDate(dated[0].date)}</span>
-                <span>{fmtDate(dated[dated.length - 1].date)}</span>
+                <span>{fmtDate(dated[0].sortDate)}</span>
+                <span>{fmtDate(dated[dated.length - 1].sortDate)}</span>
             </div>
         </div>
     );
@@ -121,9 +134,10 @@ function Overview({ R }: { R: FinanceSummary }) {
                 <Kpi label="Monthly outflow" value={money(R.monthlyOutflow)} hint="EMIs, insurance, chits, loan interest" />
                 <Kpi label="Still to pay" value={money(R.stillToPay)} hint="Chits, loan, school fees" />
                 <Kpi label="Overdue" value={money(R.overdueAmount)} hint={`${R.overdue.length} item(s)`} tone={R.overdue.length ? "bad" : "good"} />
-                <Kpi label="Friend ledger" value={money(R.friendNet)} hint="Received minus given" />
+                <Kpi label="Friend ledger" value={money(Math.abs(R.friendNet))} hint={ledgerHint(R.friendNet)} />
                 <Kpi label="Loan outstanding" value={money(R.loanOutstanding)} hint={`${money(R.loanInterestMonthly)} interest a month`} />
-                <Kpi label="School fees due" value={money(R.schoolOutstanding)} hint={R.schoolUndated ? `${R.schoolUndated} fee(s) have no due date` : undefined} />
+                <Kpi label="School fees due" value={money(R.schoolStillToPay)}
+                    hint={R.schoolUnsplit > 0 ? `${money(R.schoolUnsplit)} paid, not yet split by school` : R.schoolUndated ? `${R.schoolUndated} fee(s) have no due date` : undefined} />
                 <Kpi label="Chits paid" value={money(R.chitPaid)} hint={`${money(R.chitRemaining)} left`} />
                 <Kpi label="To check" value={String(R.checksOpen)} hint="Open questions in the Sheet" tone={R.checksOpen ? "warn" : "good"} />
             </div>
@@ -191,23 +205,39 @@ function EmiLoans({ R }: { R: FinanceSummary }) {
 }
 
 function Chits({ R }: { R: FinanceSummary }) {
+    const pct = R.chitCommitment ? Math.round((R.chitPaid / R.chitCommitment) * 100) : 0;
+    const active = R.chits.filter((c) => !c.closed).length;
     return (
         <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2">
-                <Kpi label="Paid" value={money(R.chitPaid)} hint={`of ${money(R.chitCommitment)}`} />
-                <Kpi label="Remaining" value={money(R.chitRemaining)} hint={`${money(R.chitMonthly)} a month`} />
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                <Kpi label="Paid" value={money(R.chitPaid)} hint={`of ${money(R.chitCommitment)} (${pct}%)`} />
+                <Kpi label="Remaining" value={money(R.chitRemaining)} />
+                <Kpi label="Monthly now" value={money(R.chitMonthly)} hint={`${active} active set(s)`} />
+                <Kpi label="Sets" value={`${active} active · ${R.chits.length - active} closed`} />
             </div>
+            <Card title="Still to pay, by month">
+                {R.chitSchedule.length ? R.chitSchedule.map((run) => (
+                    <Row key={run.from}
+                        title={run.months > 1 ? `${fmtMonth(run.from)} to ${fmtMonth(run.to)}` : fmtMonth(run.from)}
+                        sub={`${run.months} month(s) · ${money(run.amount * run.months)} in total`}
+                        right={`${money(run.amount)} / month`} />
+                )) : <Empty text="Nothing left to pay on chits." />}
+            </Card>
             {R.chits.length ? R.chits.map((s) => {
-                const pct = s.commitment ? Math.round((s.paid / s.commitment) * 100) : 0;
+                const setPct = s.commitment ? Math.round((s.paid / s.commitment) * 100) : 0;
                 return (
                     <Card key={s.id}>
-                        <p className="text-sm font-semibold text-terminal-text">{s.name}<Flag on={s.flag} /></p>
+                        <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm font-semibold text-terminal-text">{s.name}<Flag on={s.flag} /></p>
+                            <Chip tone={s.closed ? "good" : undefined}>{s.closed ? "Closed" : "Active"}</Chip>
+                        </div>
                         <p className="text-xs text-terminal-muted">
                             {money(s.monthly)} a month · {s.paidCount} of {s.count} paid
-                            {s.lastDate && ` · last ${fmtDate(s.lastDate)}`}{s.prize && ` · prize: ${s.prize}`}
+                            {s.closed ? (s.lastDate && ` · finished ${fmtDate(s.lastDate)}`) : (s.nextDue && ` · next ${fmtDate(s.nextDue)}`)}
+                            {!s.closed && s.lastDate && ` · last ${fmtDate(s.lastDate)}`}{s.prize && ` · prize: ${s.prize}`}
                         </p>
-                        <Bar pct={pct} />
-                        <p className="text-xs text-terminal-muted">{money(s.paid)} paid · {money(s.remaining)} left ({pct}%)</p>
+                        <Bar pct={setPct} />
+                        <p className="text-xs text-terminal-muted">{money(s.paid)} paid · {money(s.remaining)} left ({setPct}%)</p>
                         <div className="mt-2">
                             {s.inst.map((p) => (
                                 <Chip key={p.id || p.no} tone={p.state === "Paid" ? "good" : p.state === "Overdue" ? "bad" : p.state === "Partial" ? "warn" : undefined}>
@@ -223,22 +253,58 @@ function Chits({ R }: { R: FinanceSummary }) {
 }
 
 function School({ R }: { R: FinanceSummary }) {
+    const hasPayments = R.schoolPayments.length > 0;
+    const pct = R.schoolDue ? Math.round((R.schoolSplit / R.schoolDue) * 100) : 0;
     return (
         <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2">
-                <Kpi label="Outstanding" value={money(R.schoolOutstanding)} />
-                <Kpi label="Paid" value={money(R.children.reduce((a, c) => a + c.paid, 0))} />
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                <Kpi label="Total fees" value={money(R.schoolDue)} hint={`${R.children.length} child(ren)`} />
+                <Kpi label="Paid" value={money(hasPayments ? R.schoolPaidToSchool : R.schoolSplit)}
+                    hint={hasPayments ? `${R.schoolPayments.length} payment(s) to school` : undefined} tone="good" />
+                <Kpi label="Still to pay" value={money(R.schoolStillToPay)} tone={R.schoolStillToPay ? "bad" : "good"}
+                    hint={R.schoolUndated ? `${R.schoolUndated} fee(s) have no due date` : undefined} />
+                {hasPayments && (
+                    <Kpi label="Not yet split" value={money(R.schoolUnsplit)}
+                        hint={R.schoolUnsplit < 0 ? "School split more than the payments listed" : "Paid, school has not split it yet"}
+                        tone={R.schoolUnsplit === 0 ? "good" : "warn"} />
+                )}
             </div>
-            {R.children.length ? R.children.map((c) => (
-                <Card key={c.name} title={`${c.name}${c.grade ? ` · ${c.grade}` : ""}`}>
-                    <Row title="Balance" sub={`${money(c.paid)} paid of ${money(c.due)}`} right={money(c.balance)} tone={c.balance ? "bad" : "good"} />
-                    {c.fees.map((f) => (
-                        <Row key={f.id || f.type} title={f.type}
-                            sub={<>{f.dueDate ? `Due ${fmtDate(f.dueDate)}` : "No due date"} · {money(f.due)}<Flag on={f.flag} /></>}
-                            right={f.status === "Paid" ? <Chip tone="good">Paid</Chip> : <Chip tone={f.status === "Partial" ? "warn" : "bad"}>{`${f.status} ${money(f.balance)}`}</Chip>} />
+            <Card title="Paid so far">
+                <Bar pct={pct} />
+                <p className="text-xs text-terminal-muted">{money(R.schoolSplit)} split onto fees of {money(R.schoolDue)} ({pct}%)</p>
+            </Card>
+            {R.children.length ? (
+                <div className="grid gap-3 lg:grid-cols-2">
+                    {R.children.map((c) => (
+                        <Card key={c.name} title={`${c.name}${c.grade ? ` · ${c.grade}` : ""}`}>
+                            <Row title="Remaining" sub={`${money(c.paid)} paid of ${money(c.due)}`} right={money(c.balance)} tone={c.balance ? "bad" : "good"} />
+                            {c.fees.map((f) => (
+                                <Row key={f.id || f.type} title={f.type}
+                                    sub={<>{f.year && `${f.year} · `}{f.dueDate ? `Due ${fmtDate(f.dueDate)}` : "No due date"} · {money(f.due)}{f.paid > 0 && f.balance > 0 ? ` · ${money(f.paid)} paid` : ""}<Flag on={f.flag} /></>}
+                                    right={f.status === "Paid" ? <Chip tone="good">Paid</Chip> : <Chip tone={f.status === "Partial" ? "warn" : "bad"}>{`${f.status} ${money(f.balance)}`}</Chip>} />
+                            ))}
+                        </Card>
                     ))}
-                </Card>
-            )) : <Card><Empty text="No school fees." /></Card>}
+                </div>
+            ) : <Card><Empty text="No school fees." /></Card>}
+            <Card title="Payments to school">
+                {hasPayments ? (
+                    <>
+                        {R.schoolYears.map((y) => (
+                            <Row key={y.year || "none"} title={y.year || "No academic year"}
+                                sub={`${y.count} payment(s) · ${money(y.split)} split by school`}
+                                right={<>{money(y.paidToSchool)}{y.unsplit !== 0 && <div className="text-xs text-bb-amber">{money(y.unsplit)} not split</div>}</>} />
+                        ))}
+                        <div className="mt-2">
+                            {R.schoolPayments.map((p) => (
+                                <Row key={p.id || p.date} title={money(p.amount)}
+                                    sub={<>{fmtDate(p.date)}{p.method && ` · ${p.method}`}{p.splitNote && ` · ${p.splitNote}`}<Flag on={p.flag} /></>}
+                                    right={p.year} />
+                            ))}
+                        </div>
+                    </>
+                ) : <Empty text="No lump sums yet. Add them on the School Payments tab of the Sheet." />}
+            </Card>
         </div>
     );
 }
@@ -248,15 +314,16 @@ function People({ R }: { R: FinanceSummary }) {
     return (
         <div className="space-y-3">
             <div className="grid grid-cols-3 gap-2">
-                <Kpi label="Received" value={money(R.friendCredit)} />
-                <Kpi label="Given" value={money(R.friendDebit)} />
-                <Kpi label="Balance" value={money(R.friendNet)} hint="Received minus given" />
+                <Kpi label="Credit" value={money(R.friendCredit)} hint="Spent for you or received" />
+                <Kpi label="Debit" value={money(R.friendDebit)} hint="Paid back, given or adjusted" />
+                <Kpi label={R.friendNet < 0 ? "Paid more than owed" : "Balance"} value={money(Math.abs(R.friendNet))}
+                    hint={ledgerHint(R.friendNet)} tone={R.friendNet < 0 ? "good" : R.friendNet > 0 ? "bad" : undefined} />
             </div>
             <Card title="Friend ledger balance over time"><BalanceLine points={R.ledger} /></Card>
             <div className="grid gap-3 lg:grid-cols-2">
                 <Card title="By person">
                     {R.people.length ? R.people.map((p) => (
-                        <Row key={p.name} title={p.name} sub={`${p.count} entries · received ${money(p.credit)} · given ${money(p.debit)}`} right={money(p.credit - p.debit)} />
+                        <Row key={p.name} title={p.name} sub={`${p.count} entries · credit ${money(p.credit)} · debit ${money(p.debit)}`} right={money(p.credit - p.debit)} />
                     )) : <Empty text="No entries." />}
                 </Card>
                 <Card title="Latest entries">
@@ -268,11 +335,23 @@ function People({ R }: { R: FinanceSummary }) {
                 </Card>
             </div>
             <Card title="Family">
-                <Row title="Remaining to receive" sub={`${money(R.familyReceived)} received of ${money(R.familyDue)}`} right={money(R.familyRemaining)} />
-                {R.family.map((x) => (
-                    <Row key={x.id || x.what} title={x.what} sub={<>{x.date ? fmtDate(x.date) : "No date"}<Flag on={x.flag} /></>}
-                        right={<>{x.due > 0 && <div>Due {money(x.due)}</div>}{x.received > 0 && <div className="text-bb-green">Got {money(x.received)}</div>}</>} />
-                ))}
+                <Row title="Remaining to receive" sub={`${money(R.familyReceived)} received of ${money(R.familyDue)}`} right={money(R.familyRemaining)}
+                    tone={R.familyRemaining > 0 ? "bad" : "good"} />
+                <Bar pct={R.familyDue ? (R.familyReceived / R.familyDue) * 100 : 0} />
+                {(["owed", "received", "other"] as const).map((kind) => {
+                    const rows = R.family.filter((x) => x.kind === kind);
+                    if (!rows.length) return null;
+                    return (
+                        <div key={kind} className="mt-2">
+                            <p className="section-label">{kind === "owed" ? "Owed to you" : kind === "received" ? "Received" : "Kept separate (not counted)"}</p>
+                            {rows.map((x) => (
+                                <Row key={x.id || x.what} title={x.what}
+                                    sub={<>{x.date ? fmtDate(x.date) : "No date"}{kind === "other" && x.notes && ` · ${x.notes}`}<Flag on={x.flag} /></>}
+                                    right={kind === "owed" ? money(x.due) : kind === "received" ? <span className="text-bb-green">{money(x.received)}</span> : "-"} />
+                            ))}
+                        </div>
+                    );
+                })}
             </Card>
             <Card title="Debt settlements">
                 {R.debts.length ? R.debts.map((d) => (
