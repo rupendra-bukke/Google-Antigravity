@@ -83,6 +83,13 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("FINANCE_ALLOWED_EMAILS"),
     )
+    # Hash of the Finance PIN, made with scripts/make_pin_hash.py.
+    # Only the hash goes on Render; the PIN itself is never stored anywhere.
+    # Empty = Finance stays locked for everyone.
+    finance_pin_hash: str = Field(
+        default="",
+        validation_alias=AliasChoices("FINANCE_PIN_HASH"),
+    )
 
     @property
     def is_dev(self) -> bool:

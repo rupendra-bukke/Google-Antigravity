@@ -237,6 +237,7 @@ Set for **Preview** (dev URL) and **Production** (prod URL):
 | `FINANCE_SHEET_ID` | Finance page only (see `FINANCE_PAGE.md`) |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Finance page only (read-only service account key) |
 | `FINANCE_ALLOWED_EMAILS` | Finance page only (who may open it; empty = nobody) |
+| `FINANCE_PIN_HASH` | Finance page only (hash of the Finance PIN; empty = locked for everyone) |
 
 Login not working? → see [AUTH_SETUP.md](./AUTH_SETUP.md)
 

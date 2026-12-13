@@ -17,6 +17,8 @@ Version format:
 - Finance page, School tab: lump-sum payments to the school (new optional `School Payments` tab in the Sheet), money paid but not yet split between the children, and still-to-pay per child and in total. Dev only for now.
 - Finance page, Chits tab: closed sets are marked, and the remaining instalments are listed month by month. People tab: credit and debit are explained, a negative friend balance reads as "paid more than owed", undated ledger rows keep their Sheet order, and family rows are grouped as owed, received and kept separate. Dev only for now.
 
+- Finance page lock: the **Finance** menu item shows only for accounts in `FINANCE_ALLOWED_EMAILS`, and the page opens locked until you enter your PIN. The server checks the PIN (new `FINANCE_PIN_HASH` setting, 5 wrong tries then a 15-minute wait) and won't send data without a fresh unlock. Auto-locks after 5 minutes without use, when you switch tab or app, and when you leave the page. New routes `/api/v1/finance/access`, `/unlock`, `/lock`. Dev only for now.
+
 ### Changed
 - Dev preview `v2026.11.09-05`: dashboard price card shows the session move as an area chart, recent candles, RSI, band position, and the day range. Not on production yet.
 - Dev preview `v2026.11.09-04`: quieter trading-desk colors (slate panels, blue actions, market green and red). Not on production yet.

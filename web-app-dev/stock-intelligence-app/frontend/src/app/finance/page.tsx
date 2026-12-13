@@ -1,12 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { authedFetch } from "@/lib/authedFetch";
+import { useFinanceAccess } from "@/lib/financeAccess";
+import { useAuth } from "../context/AuthContext";
 import { computeFinance, type FinanceData, type FinanceSummary, type LedgerEntry } from "@/lib/financeCompute";
 import PageHeader from "../components/PageHeader";
 
-// Owner-only page. The backend checks the login email before sending any data,
-// and the data is read live from a private Google Sheet. Nothing is stored here.
+// Owner-only page. The backend checks the login email AND a PIN unlock before
+// sending any data, and the data is read live from a private Google Sheet.
+// Nothing is stored in the browser: the unlock token and the data live only in
+// memory and are dropped when the page locks.
+
+/** Lock again after this long with no taps, clicks, keys or scrolling. */
+const IDLE_LOCK_MS = 5 * 60 * 1000;
 
 const TABS = [
     { id: "overview", label: "Overview" },
@@ -390,72 +397,249 @@ function ToCheck({ R }: { R: FinanceSummary }) {
     );
 }
 
+function PinLock({ onSubmit, busy, message, note, pinSet }: {
+    onSubmit: (pin: string) => void;
+    busy: boolean;
+    message: string | null;
+    note: string | null;
+    pinSet: boolean;
+}) {
+    const [pin, setPin] = useState("");
+    return (
+        <div className="flex min-h-[55vh] items-center justify-center px-2">
+            <form
+                className="glass-card w-full max-w-xs p-5 text-center"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    if (pin.length < 4 || busy) return;
+                    onSubmit(pin);
+                    setPin("");
+                }}
+            >
+                <svg className="mx-auto h-8 w-8 text-bb-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="5" y="11" width="14" height="10" rx="2" strokeWidth={1.8} />
+                    <path d="M8 11V8a4 4 0 0 1 8 0v3" strokeWidth={1.8} strokeLinecap="round" />
+                </svg>
+                <h2 className="mt-2 text-base font-semibold text-terminal-text">Finance is locked</h2>
+                {pinSet ? (
+                    <p className="mt-1 text-xs text-terminal-muted">Enter your PIN to see your amounts.</p>
+                ) : (
+                    <p className="mt-1 text-xs text-bb-amber">
+                        The PIN is not set up yet. Add FINANCE_PIN_HASH on Render (see FINANCE_PAGE.md, section 3.3).
+                    </p>
+                )}
+                {note && <p className="mt-2 text-xs text-terminal-muted">{note}</p>}
+                {pinSet && (
+                    <>
+                        <input
+                            type="password"
+                            name="finance-pin"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            autoComplete="off"
+                            autoFocus
+                            maxLength={8}
+                            value={pin}
+                            onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                            aria-label="Finance PIN"
+                            className="mt-4 w-full rounded-md border border-terminal-border bg-terminal-bg px-3 py-3 text-center text-xl tracking-[0.5em] text-terminal-text outline-none focus:border-bb-orange"
+                        />
+                        {message && <p className="mt-2 text-xs text-bb-red" role="alert">{message}</p>}
+                        <button type="submit" className="btn-primary mt-4 w-full" disabled={busy || pin.length < 4}>
+                            {busy ? "Checking..." : "Unlock"}
+                        </button>
+                    </>
+                )}
+            </form>
+        </div>
+    );
+}
+
 export default function FinancePage() {
+    const { user } = useAuth();
+    const access = useFinanceAccess(user?.id);
     const [tab, setTab] = useState<TabId>("overview");
     const [raw, setRaw] = useState<FinanceData | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(false);
+    const [unlocked, setUnlocked] = useState(false);
+    const [unlocking, setUnlocking] = useState(false);
+    const [pinError, setPinError] = useState<string | null>(null);
+    const [lockNote, setLockNote] = useState<string | null>(null);
+    // Unlock token: memory only, never localStorage or cookies.
+    const tokenRef = useRef<string | null>(null);
+
+    /** Drop the data and the token, and tell the server to end the unlock. */
+    const lock = useCallback((note: string | null = null) => {
+        const hadToken = tokenRef.current !== null;
+        tokenRef.current = null;
+        setRaw(null);
+        setUnlocked(false);
+        setError(null);
+        setLockNote(note);
+        if (hadToken) {
+            authedFetch("/api/v1/finance/lock", { method: "POST", keepalive: true }).catch(() => undefined);
+        }
+    }, []);
 
     const load = useCallback(async (refresh = false) => {
+        const token = tokenRef.current;
+        if (!token) return;
         setLoading(true);
         setError(null);
         try {
-            const res = await authedFetch(`/api/v1/finance/data${refresh ? "?refresh=true" : ""}`, { cache: "no-store" });
+            const res = await authedFetch(`/api/v1/finance/data${refresh ? "?refresh=true" : ""}`, {
+                cache: "no-store",
+                headers: { "X-Finance-Unlock": token },
+            });
+            if (res.status === 423) {
+                lock("Your unlock ran out. Enter your PIN again.");
+                return;
+            }
             if (res.status === 403) throw new Error("This page is not available for this account.");
             if (!res.ok) {
                 const body = await res.json().catch(() => null);
                 throw new Error(body?.detail || `Could not load finance data (${res.status}).`);
             }
-            setRaw((await res.json()) as FinanceData);
+            const data = (await res.json()) as FinanceData;
+            if (tokenRef.current === token) setRaw(data); // ignore if it locked meanwhile
         } catch (e) {
             setError(e instanceof Error ? e.message : "Could not load finance data.");
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [lock]);
 
-    useEffect(() => {
-        load();
+    const unlock = useCallback(async (pin: string) => {
+        setUnlocking(true);
+        setPinError(null);
+        try {
+            const res = await authedFetch("/api/v1/finance/unlock", {
+                method: "POST",
+                cache: "no-store",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ pin }),
+            });
+            const body = await res.json().catch(() => null);
+            if (!res.ok || !body?.token) {
+                setPinError(body?.detail || `Could not unlock (${res.status}).`);
+                return;
+            }
+            tokenRef.current = body.token as string;
+            setLockNote(null);
+            setUnlocked(true);
+            await load();
+        } catch (e) {
+            setPinError(e instanceof Error ? e.message : "Could not unlock. Check your connection.");
+        } finally {
+            setUnlocking(false);
+        }
     }, [load]);
 
+    // Auto-lock: after IDLE_LOCK_MS without use, and as soon as the page is hidden
+    // (another browser tab, another app, phone screen off).
+    useEffect(() => {
+        if (!unlocked) return;
+        let timer = window.setTimeout(() => lock("Locked after 5 minutes without use."), IDLE_LOCK_MS);
+        const bump = () => {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => lock("Locked after 5 minutes without use."), IDLE_LOCK_MS);
+        };
+        const onHide = () => {
+            if (document.hidden) lock("Locked when you left the page.");
+        };
+        const onPageHide = () => lock();
+        const events = ["pointerdown", "keydown", "touchstart", "wheel"] as const;
+        events.forEach((ev) => window.addEventListener(ev, bump, { passive: true }));
+        window.addEventListener("scroll", bump, { passive: true, capture: true });
+        document.addEventListener("visibilitychange", onHide);
+        window.addEventListener("pagehide", onPageHide);
+        return () => {
+            window.clearTimeout(timer);
+            events.forEach((ev) => window.removeEventListener(ev, bump));
+            window.removeEventListener("scroll", bump, { capture: true });
+            document.removeEventListener("visibilitychange", onHide);
+            window.removeEventListener("pagehide", onPageHide);
+        };
+    }, [unlocked, lock]);
+
+    // Leaving the Finance page locks it too.
+    useEffect(() => () => lock(), [lock]);
+
     const R = useMemo(() => (raw ? computeFinance(raw) : null), [raw]);
+
+    if (access === null) {
+        return (
+            <div className="page-shell">
+                <div className="glass-card p-6 text-center text-sm text-terminal-muted">Checking access... The server may take up to a minute to wake up.</div>
+            </div>
+        );
+    }
+    if (!access.allowed) {
+        return (
+            <div className="page-shell">
+                <div className="glass-card p-6 text-center text-sm text-terminal-muted">This page is not available for this account.</div>
+            </div>
+        );
+    }
 
     return (
         <div className="page-shell">
             <PageHeader
                 module="Finance"
                 title="Personal finance"
-                description={raw?.updatedAt ? `Live from your Google Sheet · updated ${raw.updatedAt}` : "Live from your Google Sheet"}
+                description={
+                    !unlocked
+                        ? "Locked"
+                        : raw?.updatedAt
+                          ? `Live from your Google Sheet · updated ${raw.updatedAt}`
+                          : "Live from your Google Sheet"
+                }
                 actions={
-                    <button type="button" className="btn-ghost" onClick={() => load(true)} disabled={loading}>
-                        {loading ? "Loading..." : "Refresh"}
-                    </button>
+                    unlocked ? (
+                        <div className="flex gap-2">
+                            <button type="button" className="btn-ghost" onClick={() => load(true)} disabled={loading}>
+                                {loading ? "Loading..." : "Refresh"}
+                            </button>
+                            <button type="button" className="btn-ghost" onClick={() => lock("Locked.")}>
+                                Lock
+                            </button>
+                        </div>
+                    ) : undefined
                 }
             />
 
-            <div className="flex gap-1 overflow-x-auto pb-1">
-                {TABS.map((t) => (
-                    <button key={t.id} type="button" onClick={() => setTab(t.id)}
-                        className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === t.id ? "bg-bb-orange/15 text-bb-orange" : "text-terminal-muted hover:text-terminal-text"}`}>
-                        {t.label}
-                    </button>
-                ))}
-            </div>
-
-            {raw?.missingTabs && raw.missingTabs.length > 0 && (
-                <div className="glass-card border-bb-amber/50 p-3 text-xs text-bb-amber">Missing tabs in the Sheet: {raw.missingTabs.join(", ")}</div>
-            )}
-            {error && <div className="glass-card border-bb-red/50 p-4 text-sm text-bb-red">{error}</div>}
-            {!R && loading && !error && (
-                <div className="glass-card p-6 text-center text-sm text-terminal-muted">Loading your finance data... The server may take up to a minute to wake up.</div>
+            {!unlocked && (
+                <PinLock onSubmit={unlock} busy={unlocking} message={pinError} note={lockNote} pinSet={access.pinSet !== false} />
             )}
 
-            {R && tab === "overview" && <Overview R={R} />}
-            {R && tab === "emi" && <EmiLoans R={R} />}
-            {R && tab === "chits" && <Chits R={R} />}
-            {R && tab === "school" && <School R={R} />}
-            {R && tab === "people" && <People R={R} />}
-            {R && tab === "check" && <ToCheck R={R} />}
+            {unlocked && (
+                <>
+                    <div className="flex gap-1 overflow-x-auto pb-1">
+                        {TABS.map((t) => (
+                            <button key={t.id} type="button" onClick={() => setTab(t.id)}
+                                className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === t.id ? "bg-bb-orange/15 text-bb-orange" : "text-terminal-muted hover:text-terminal-text"}`}>
+                                {t.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {raw?.missingTabs && raw.missingTabs.length > 0 && (
+                        <div className="glass-card border-bb-amber/50 p-3 text-xs text-bb-amber">Missing tabs in the Sheet: {raw.missingTabs.join(", ")}</div>
+                    )}
+                    {error && <div className="glass-card border-bb-red/50 p-4 text-sm text-bb-red">{error}</div>}
+                    {!R && loading && !error && (
+                        <div className="glass-card p-6 text-center text-sm text-terminal-muted">Loading your finance data...</div>
+                    )}
+
+                    {R && tab === "overview" && <Overview R={R} />}
+                    {R && tab === "emi" && <EmiLoans R={R} />}
+                    {R && tab === "chits" && <Chits R={R} />}
+                    {R && tab === "school" && <School R={R} />}
+                    {R && tab === "people" && <People R={R} />}
+                    {R && tab === "check" && <ToCheck R={R} />}
+                </>
+            )}
         </div>
     );
 }

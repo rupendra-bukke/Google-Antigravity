@@ -4,6 +4,7 @@ import { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
 import { useSymbol } from "../context/SymbolContext";
+import { useFinanceAccess } from "@/lib/financeAccess";
 import BuildBadge from "./BuildBadge";
 import TradeCraftBrand from "./TradeCraftBrand";
 import TraderJourneyLine from "./TraderJourneyLine";
@@ -25,7 +26,8 @@ const navItems = [
     { label: "Dashboard", id: "dashboard" as const, path: "/", Icon: IconDashboard },
     { label: "Watchlist", id: "watchlist" as const, path: "/watchlist", Icon: IconWatchlist },
     { label: "History", id: "history" as const, path: "/history", Icon: IconHistory },
-    { label: "Finance", id: "finance" as const, path: "/finance", Icon: IconFinance },
+    // Finance shows only for accounts the backend allows (FINANCE_ALLOWED_EMAILS).
+    { label: "Finance", id: "finance" as const, path: "/finance", Icon: IconFinance, ownerOnly: true },
     { label: "Settings", id: "settings" as const, path: "/settings", Icon: IconSettings },
 ];
 
@@ -36,6 +38,8 @@ export default function Sidebar() {
     const pathname = usePathname();
     const [isOpen, setIsOpen] = useState(false);
     const [isSigningOut, setIsSigningOut] = useState(false);
+    const financeAccess = useFinanceAccess(user?.id);
+    const visibleNav = navItems.filter((item) => !("ownerOnly" in item) || financeAccess?.allowed === true);
 
     const meta = SYMBOL_META[selectedSymbol] || selectedSymbol;
     const activeTab =
@@ -90,7 +94,7 @@ export default function Sidebar() {
                 </div>
 
                 <nav className="flex-1 space-y-1">
-                    {navItems.map((item) => {
+                    {visibleNav.map((item) => {
                         const active = activeTab === item.id;
                         const Icon = item.Icon;
                         return (

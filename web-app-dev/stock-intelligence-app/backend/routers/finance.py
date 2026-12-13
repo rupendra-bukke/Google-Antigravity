@@ -1,23 +1,63 @@
 """Owner-only personal finance API.
 
-Every route here needs a valid Supabase login AND an email listed in
-FINANCE_ALLOWED_EMAILS. With no list set, every request gets 403.
+Data routes need three things:
+1. a valid Supabase login,
+2. an email listed in FINANCE_ALLOWED_EMAILS (empty list = nobody),
+3. an unlock token from POST /unlock, which checks the Finance PIN.
+
+/access only needs a login, so the menu can hide Finance for other accounts.
 """
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Body, Depends, Query, Response
 
-from services.auth_guard import require_finance_owner
+from services.auth_guard import is_finance_owner, require_authenticated_user, require_finance_owner
+from services.finance_lock import (
+    check_pin_and_issue,
+    lock_now,
+    pin_is_set,
+    require_unlocked,
+    unlock_header,
+)
 from services.finance_sheet import read_finance
 
-router = APIRouter(
-    prefix="/api/v1/finance",
-    tags=["finance"],
-    dependencies=[Depends(require_finance_owner)],
-)
+router = APIRouter(prefix="/api/v1/finance", tags=["finance"])
+
+
+@router.get("/access")
+async def finance_access(response: Response, user: dict = Depends(require_authenticated_user)):
+    """Whether this login may see the Finance page. Says nothing else to other accounts."""
+    response.headers["Cache-Control"] = "no-store"
+    if not is_finance_owner(user):
+        return {"allowed": False}
+    return {"allowed": True, "pinSet": pin_is_set()}
+
+
+@router.post("/unlock")
+async def finance_unlock(
+    response: Response,
+    pin: str = Body(..., embed=True, max_length=32),
+    user: dict = Depends(require_finance_owner),
+):
+    """Check the PIN and return a short-lived unlock token."""
+    response.headers["Cache-Control"] = "no-store"
+    return await check_pin_and_issue(user, pin)
+
+
+@router.post("/lock")
+async def finance_lock(user: dict = Depends(require_finance_owner)):
+    """End every unlock token for this login (used by Lock now and auto-lock)."""
+    lock_now(user)
+    return {"locked": True}
 
 
 @router.get("/data")
-async def finance_data(response: Response, refresh: bool = Query(default=False)):
+async def finance_data(
+    response: Response,
+    refresh: bool = Query(default=False),
+    user: dict = Depends(require_finance_owner),
+    unlock: str | None = Depends(unlock_header),
+):
     """All finance tabs as rows of {header: value}. Never cached by browsers."""
     response.headers["Cache-Control"] = "no-store"
+    require_unlocked(user, unlock)
     return await read_finance(force=refresh)
