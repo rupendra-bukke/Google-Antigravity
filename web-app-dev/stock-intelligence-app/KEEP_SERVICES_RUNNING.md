@@ -4,7 +4,9 @@ Use this when you have been away from the app and want it to work the next time 
 
 You do **not** need to use the app every day. A short weekly check is enough. Scheduled jobs cover the rest, as long as GitHub Actions keeps running.
 
-Last updated: 2026-11-09
+Last updated: 2026-12-13
+
+Full explanation of every service (what it is, why we use it, setting names, free-tier rules, memory tricks, and ideas to automate upkeep): [SERVICES_AND_MAINTENANCE.md](./SERVICES_AND_MAINTENANCE.md)
 
 ---
 
@@ -14,9 +16,9 @@ Last updated: 2026-11-09
 |---------|------------------------------|-----------------------------|
 | **Vercel** (website) | The site at [trade-craft-rb.vercel.app](https://trade-craft-rb.vercel.app/) does not open | The free site does not pause the way Supabase does. No weekly visit is required just to keep Vercel alive. |
 | **Render** (API) | Dashboard data, AI, checkpoints, watchlist | Free services **sleep after about 15 minutes** with no traffic. The service is not deleted. The first open can take about a minute while it wakes up. |
-| **Supabase** (login) | Sign-in. The red “Cannot reach Supabase” box is this, not a wrong password. | Free projects **pause after about 7 days** with no API calls. A paused project that sits too long can be **removed**. After removal, the old project address no longer exists. |
-| **Upstash Redis** | Saved checkpoints, cached AI snapshots, Data & AI Pulse | The keepalive job touches Redis so it is not left idle for weeks. |
-| **GitHub Actions** | All of the automatic wakes above | GitHub **turns off scheduled workflows after about 60 days** with no activity on the repository. After that, nothing wakes Render or Supabase until you turn the workflows back on. |
+| **Supabase** (login) | Sign-in. The red “Cannot reach Supabase” box is this, not a wrong password. | Free projects **pause after about 7 days** of low activity. Supabase's docs now say a paused project can be restored for up to 1 year, but login is down until you restore it. |
+| **Upstash Redis** | Saved checkpoints, cached AI snapshots, Data & AI Pulse | Free databases with no requests get a warning email at about 15 days and are **deleted at about 30 days**. This happened on 2026-12-13 because the keepalive job had been failing for months. The keepalive job touches Redis Mon/Wed/Fri so this does not happen while the job is green. |
+| **GitHub Actions** | All of the automatic wakes above | GitHub **turns off scheduled workflows after about 60 days** with no activity on the repository. After that, nothing wakes Render or Supabase until you turn the workflows back on. On 2026-12-13, **Checkpoint Capture** was found switched off this way. |
 
 Production URLs:
 
@@ -79,6 +81,7 @@ Signing in is the real check that Vercel, Render, and Supabase are connected. Th
 2. Open **Stock Intelligence Keepalive**
 3. Confirm the latest run is **green**
 4. If GitHub says scheduled workflows are disabled, turn them back on. Then run **Stock Intelligence Keepalive** once with **Run workflow** → target **both**.
+5. If the latest Keepalive run is **red**, fix it the same week. A red run means Supabase or Upstash is not being kept active. Open the run and read which check failed (`supabase_auth` or `upstash_redis`).
 
 Also glance at these if the dashboard looks empty on a market day:
 
@@ -145,3 +148,4 @@ More login setup notes: [AUTH_SETUP.md](./AUTH_SETUP.md)
 - [ ] This week: signed in once on production
 - [ ] This week: Supabase project is Active (restored the same day if it was Paused)
 - [ ] This month: Keepalive workflow is green, and schedules are not disabled
+- [ ] This month: Upstash console still lists the database and shows recent commands

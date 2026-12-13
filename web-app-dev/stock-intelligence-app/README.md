@@ -205,6 +205,8 @@ stock-intelligence-app/
 | **Beginner walkthrough** | `BEGINNER_SYSTEM_GUIDE.md` |
 | **Which docs are active** | `DOCS_INDEX.md` |
 | **Finance page (setup, Sheet, fixes)** | `FINANCE_PAGE.md` |
+| **Every online service, free-tier rules, upkeep** | `SERVICES_AND_MAINTENANCE.md` |
+| **Short "I've been away" routine** | `KEEP_SERVICES_RUNNING.md` |
 
 ---
 
@@ -328,6 +330,8 @@ Details: [PROJECT_REFERENCE_AND_ROADMAP.md](./PROJECT_REFERENCE_AND_ROADMAP.md)
 The keepalive workflow reuses the same four `CHECKPOINT_CRON_*` GitHub secrets. It calls `GET /health/keepalive` on each Render backend, which pings Supabase Auth and touches Upstash Redis using env vars already configured on Render.
 
 What you need to do yourself (weekly sign-in, Supabase restore, monthly Actions check): [KEEP_SERVICES_RUNNING.md](./KEEP_SERVICES_RUNNING.md)
+
+What each service is, why we use it, and its free-tier rules: [SERVICES_AND_MAINTENANCE.md](./SERVICES_AND_MAINTENANCE.md)
 
 ---
 
