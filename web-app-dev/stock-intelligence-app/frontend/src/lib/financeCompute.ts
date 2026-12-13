@@ -45,7 +45,10 @@ export interface ChitInstalment {
 export interface ChitSet {
     id: string; name: string; monthly: number; commitment: number; paid: number; remaining: number;
     count: number; paidCount: number; lastDate: string; prize: string; flag: boolean; inst: ChitInstalment[];
+    closed: boolean; nextDue: string;
 }
+/** A run of months with the same chit payment, e.g. Jan 2027 to Aug 2027 at one amount. */
+export interface ChitRun { from: string; to: string; amount: number; months: number }
 export interface Fee {
     id: string; child: string; grade: string; year: string; type: string; dueDate: string; due: number; paid: number;
     balance: number; status: "Paid" | "Partial" | "Due"; flag: boolean;
@@ -60,9 +63,14 @@ export interface Child { name: string; grade: string; due: number; paid: number;
 export interface LedgerEntry {
     i: number; id: string; date: string; approx: boolean; person: string; type: string; desc: string;
     credit: number; debit: number; flag: boolean; balance: number;
+    /** Date used for ordering and the chart: own date, or the previous row's date when blank. */
+    sortDate: string;
 }
 export interface Person { name: string; credit: number; debit: number; count: number }
-export interface FamilyEntry { id: string; date: string; what: string; due: number; received: number; flag: boolean }
+export interface FamilyEntry {
+    id: string; date: string; what: string; due: number; received: number; notes: string; flag: boolean;
+    kind: "owed" | "received" | "other";
+}
 export interface Debt {
     id: string; lender: string; type: string; settlement: number; paid: number; date: string;
     payStatus: string; closure: string; noDues: string; flag: boolean;
@@ -79,6 +87,7 @@ export interface FinanceSummary {
     emis: Emi[]; emiMonthly: number; insuranceMonthly: number; emiActiveCount: number;
     loans: Loan[]; loanOutstanding: number; loanInterestMonthly: number;
     chits: ChitSet[]; chitPaid: number; chitRemaining: number; chitCommitment: number; chitMonthly: number;
+    chitSchedule: ChitRun[];
     fees: Fee[]; children: Child[]; schoolOutstanding: number; schoolUndated: number;
     schoolDue: number; schoolSplit: number;
     schoolPayments: SchoolPayment[]; schoolYears: SchoolYear[];
@@ -120,6 +129,12 @@ function addDays(iso: string, n: number): string {
     const d = new Date(iso + "T00:00:00Z");
     d.setUTCDate(d.getUTCDate() + n);
     return d.toISOString().slice(0, 10);
+}
+/** "2027-01" plus n months, as "yyyy-mm". */
+function addMonths(ym: string, n: number): string {
+    const [y, m] = ym.split("-").map(Number);
+    const d = new Date(Date.UTC(y, m - 1 + n, 1));
+    return d.toISOString().slice(0, 7);
 }
 const sum = <T,>(items: T[], pick: (x: T) => number): number => items.reduce((a, x) => a + pick(x), 0);
 
@@ -205,6 +220,8 @@ export function computeFinance(data: FinanceData): FinanceSummary {
             remaining: Math.max(commitment - paidTotal, 0), count: inst.length,
             paidCount: inst.filter((p) => p.state === "Paid").length, lastDate: isoDate(get(r, "Last Instalment Date")),
             prize: str(get(r, "Prize Taken")), flag: yes(get(r, "Needs Check")), inst,
+            closed: inst.length > 0 && Math.max(commitment - paidTotal, 0) === 0,
+            nextDue: inst.find((p) => p.state !== "Paid")?.due ?? "",
         };
         for (const p of inst) {
             const left = Math.max(p.expected - p.paid, 0);
@@ -218,6 +235,26 @@ export function computeFinance(data: FinanceData): FinanceSummary {
     const chitRemaining = sum(chits, (c) => c.remaining);
     const chitCommitment = sum(chits, (c) => c.commitment);
     const chitMonthly = sum(chits.filter((c) => c.remaining > 0), (c) => c.monthly);
+
+    // What is still to pay on chits, month by month, joined into runs of the same amount.
+    const byMonth = new Map<string, number>();
+    for (const c of chits) {
+        for (const p of c.inst) {
+            if (p.state === "Paid" || !p.due) continue;
+            const m = p.due.slice(0, 7);
+            byMonth.set(m, (byMonth.get(m) ?? 0) + Math.max(p.expected - p.paid, 0));
+        }
+    }
+    const chitSchedule: ChitRun[] = [];
+    for (const m of Array.from(byMonth.keys()).sort()) {
+        const amount = byMonth.get(m) ?? 0;
+        const last = chitSchedule[chitSchedule.length - 1];
+        if (last && last.amount === amount && addMonths(last.to, 1) === m) {
+            last.to = m; last.months++;
+        } else {
+            chitSchedule.push({ from: m, to: m, amount, months: 1 });
+        }
+    }
 
     // School fees
     const sf = data.school ?? [];
@@ -288,13 +325,20 @@ export function computeFinance(data: FinanceData): FinanceSummary {
     const fl = data.friend ?? [];
     countFlags("Friend Ledger", fl);
     let running = 0;
+    let prevDate = "";
     const ledger: LedgerEntry[] = fl
-        .map((r, i) => ({
-            i, id: str(get(r, "Transaction ID")), date: isoDate(get(r, "Date")), approx: yes(get(r, "Date Is Approx")),
-            person: str(get(r, "Person")), type: str(get(r, "Type")), desc: str(get(r, "Description")),
-            credit: num(get(r, "Credit")), debit: num(get(r, "Debit")), flag: yes(get(r, "Needs Check")), balance: 0,
-        }))
-        .sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999") || a.i - b.i)
+        .map((r, i) => {
+            const date = isoDate(get(r, "Date"));
+            // A row with no date stays right after the row above it in the Sheet.
+            if (date) prevDate = date;
+            return {
+                i, id: str(get(r, "Transaction ID")), date, approx: yes(get(r, "Date Is Approx")),
+                person: str(get(r, "Person")), type: str(get(r, "Type")), desc: str(get(r, "Description")),
+                credit: num(get(r, "Credit")), debit: num(get(r, "Debit")), flag: yes(get(r, "Needs Check")), balance: 0,
+                sortDate: date || prevDate,
+            };
+        })
+        .sort((a, b) => (a.sortDate || "0000").localeCompare(b.sortDate || "0000") || a.i - b.i)
         .map((t) => {
             running += t.credit - t.debit;
             return { ...t, balance: running };
@@ -315,10 +359,15 @@ export function computeFinance(data: FinanceData): FinanceSummary {
     // Family (Phupa tab)
     const fam = data.family ?? [];
     countFlags("Phupa", fam);
-    const family: FamilyEntry[] = fam.map((r) => ({
-        id: str(get(r, "Entry ID")), date: isoDate(get(r, "Date")), what: str(get(r, "Description / Category")),
-        due: num(get(r, "Amount Due")), received: num(get(r, "Amount Received")), flag: yes(get(r, "Needs Check")),
-    }));
+    const family: FamilyEntry[] = fam.map((r) => {
+        const due = num(get(r, "Amount Due"));
+        const received = num(get(r, "Amount Received"));
+        return {
+            id: str(get(r, "Entry ID")), date: isoDate(get(r, "Date")), what: str(get(r, "Description / Category")),
+            due, received, notes: str(get(r, "Notes")), flag: yes(get(r, "Needs Check")),
+            kind: due > 0 ? "owed" : received > 0 ? "received" : "other",
+        };
+    });
     const familyDue = sum(family, (x) => x.due);
     const familyReceived = sum(family, (x) => x.received);
 
@@ -348,7 +397,7 @@ export function computeFinance(data: FinanceData): FinanceSummary {
         today, overdue, dueSoon, needsCheck,
         emis, emiMonthly, insuranceMonthly, emiActiveCount,
         loans, loanOutstanding, loanInterestMonthly,
-        chits, chitPaid, chitRemaining, chitCommitment, chitMonthly,
+        chits, chitPaid, chitRemaining, chitCommitment, chitMonthly, chitSchedule,
         fees, children, schoolOutstanding, schoolUndated,
         schoolDue, schoolSplit, schoolPayments, schoolYears, schoolPaidToSchool, schoolUnsplit, schoolStillToPay,
         ledger, friendCredit, friendDebit, friendNet: friendCredit - friendDebit, people,

@@ -18,9 +18,9 @@ Six tabs:
 |-----|--------------|
 | **Overview** | Headline numbers (monthly outflow, still to pay, overdue, open questions), a monthly split bar (EMIs, insurance, chits, loan interest), and a balance line |
 | **EMI & Loans** | Every EMI and insurance with monthly amount, last EMI date and EMIs left. Loans with principal repaid, interest paid and what is still outstanding |
-| **Chits** | Each chit set with instalments paid, overdue and upcoming |
+| **Chits** | Each chit set with instalments paid, overdue and upcoming, closed sets, and what is still to pay month by month |
 | **School** | Total fees, paid, still to pay, and money paid to the school but not yet split between the children. Fees per child with status (Paid, Partial, Due). Every lump-sum payment to the school, grouped by academic year |
-| **People** | Friend ledger with a running balance per person, family entries, and debt settlements |
+| **People** | Friend ledger with a running balance per person and what the balance means, family entries grouped as owed, received and kept separate, and debt settlements |
 | **To Check** | Open questions from the Sheet's To Check tab, with the value the Sheet has now |
 
 Top right: **Refresh** reads the Sheet again straight away.
@@ -187,6 +187,11 @@ A missing column does not crash the page. Its value is read as empty or 0, so to
 | Loan Payments → Type | Text containing "principal" adds to principal repaid. Text containing "interest" adds to interest paid. If a loan has payments here, these replace the Principal Repaid / Interest Paid columns on Loans |
 | Loans → Interest Rate (per month) | `1.5` and `0.015` both mean 1.5% |
 | Chit Payments | Paid when Paid Amount ≥ Expected Amount. Overdue when the due date has passed and it is not fully paid. Due soon = within 30 days |
+| Chit Sets | A set is shown as Closed when it has instalment rows and nothing is left to pay. Otherwise it shows the next unpaid due date |
+| Chit Payments → still to pay by month | Unpaid instalments are grouped by month and joined into runs of back-to-back months with the same total (for example "Jan to Aug, same amount each month") |
+| Friend Ledger → Credit / Debit | Credit = money spent for you or received by you. Debit = money you paid back, gave, or adjusted. Balance = credit minus debit. A negative balance means you paid more than you owed |
+| Friend Ledger → Date | Rows may have no date (for example opening adjustments). An undated row keeps its place in Sheet order and uses the date of the row above it for the running balance |
+| Phupa (Family) | A row with Amount Due is "owed to you", a row with Amount Received is "received", and a row with neither is shown as "kept separate" with its notes and is not counted. Text numbers such as "2500" are read as numbers |
 | School Fees → Paid Amount | The school's split of your lump sums onto that fee row. Per child: paid = sum of these, remaining = Amount Due minus Paid Amount |
 | School Payments | One row per lump sum you paid the school. For each academic year that has payments here: not yet split = payments minus the Paid Amount on that year's fee rows. "Still to pay" for school = fee balances minus any not-yet-split money. Years with no payment rows are ignored. Negative means the school split more than the payments listed (a payment is missing from this tab) |
 | To Check → Status | Starts with Done, Closed, Resolved or Fixed = answered. Anything else (or empty) = open |
