@@ -23,7 +23,14 @@ Six tabs:
 | **People** | Friend ledger with a running balance per person and what the balance means, family entries grouped as owed, received and kept separate, and debt settlements |
 | **To Check** | Open questions from the Sheet's To Check tab, with the value the Sheet has now |
 
-Top right: **Refresh** reads the Sheet again straight away.
+Top right: **Refresh** reads the Sheet again straight away. **Change PIN** changes your PIN. **Lock** locks the page now.
+
+**Hidden and locked:**
+
+- The **Finance** menu item shows only for accounts in `FINANCE_ALLOWED_EMAILS`. Other accounts don't see it at all.
+- The first time, Finance asks you to **set your PIN** (4 to 8 digits, typed twice). After that it opens locked, and you enter your PIN to see the amounts.
+- It locks again after **5 minutes** without a tap, click, key or scroll, as soon as you switch to another browser tab or app (or the screen turns off), and when you leave the Finance page.
+- The server checks the PIN, so the lock can't be skipped from the browser. 5 wrong PINs lock the PIN screen for 15 minutes.
 
 Memory trick:
 - "Sheet is the truth, page is the view"
@@ -36,11 +43,18 @@ Memory trick:
 Google Sheet (private)
    │  shared as Viewer with one service account
    ▼
-Render backend  ── GET /api/v1/finance/data
+Render backend
+   │  GET  /api/v1/finance/access  any login → {allowed} (menu item shows only if true)
+   │  POST /api/v1/finance/set-pin owner, only while no PIN exists → saves hash, unlock token
+   │  POST /api/v1/finance/unlock  owner + PIN → unlock token (15 min, memory only)
+   │  POST /api/v1/finance/change-pin owner + unlock token + current PIN → new PIN
+   │  POST /api/v1/finance/lock    owner → ends every unlock token at once
+   │  GET  /api/v1/finance/data    owner + header X-Finance-Unlock:
    │  1. Supabase login check (any valid user)
    │  2. Owner check: email must be in FINANCE_ALLOWED_EMAILS
-   │  3. Reads all finance tabs in ONE Sheets API call (read-only)
-   │  4. Keeps the result in memory for 60 seconds
+   │  3. PIN check: a valid unlock token for this login, else 423 Locked
+   │  4. Reads all finance tabs in ONE Sheets API call (read-only)
+   │  5. Keeps the result in memory for 60 seconds
    ▼
 Vercel frontend  ── /finance page
    │  authedFetch sends your Supabase token
@@ -58,19 +72,24 @@ Key points:
 - **Dates.** The backend asks Google for raw values. Any number in a column whose header contains "date" is turned into `yyyy-mm-dd`.
 - **Rows.** Row 1 of each tab is the header row. A row with an empty first cell is skipped.
 - **Times** shown on the page ("updated at") are in IST.
+- **PIN lock.** You set the PIN in the app. The backend keeps only a PBKDF2 hash of it, in Upstash Redis under the key `finance:pin_hash` (the same Redis the checkpoints use; one PIN for dev and prod when they share a Redis). `FINANCE_PIN_HASH` on Render, if set, wins over it. If Redis can't be reached, Finance stays locked and no PIN can be set. `/unlock` checks the PIN and returns a token signed with a random key that lives only in the running server. A deploy, a restart or Render waking from sleep makes a new key, so you just enter the PIN again. Wrong-PIN counts are kept in memory too.
 
 ### Code files
 
 | File | Role |
 |------|------|
 | `backend/services/finance_sheet.py` | Tab list (`TABS`), Google sign-in with the service account, one-call read, 60s cache, date conversion |
-| `backend/routers/finance.py` | Route `GET /api/v1/finance/data`, owner-only for every route in the file |
-| `backend/services/auth_guard.py` | `require_finance_owner`: checks the email against `FINANCE_ALLOWED_EMAILS` |
-| `backend/config.py` | Reads the three `FINANCE_*` / `GOOGLE_*` settings |
+| `backend/routers/finance.py` | Routes `access`, `unlock`, `lock`, `data` |
+| `backend/services/finance_lock.py` | Set, check and change the PIN, unlock tokens, 5-tries limit, lock now |
+| `backend/services/finance_pin_store.py` | Keeps the PIN hash in Upstash Redis; `FINANCE_PIN_RESET` picks a fresh key |
+| `backend/scripts/make_pin_hash.py` | Optional: makes a `FINANCE_PIN_HASH` override on your own computer |
+| `backend/services/auth_guard.py` | `require_finance_owner` / `is_finance_owner`: checks the email against `FINANCE_ALLOWED_EMAILS` |
+| `backend/config.py` | Reads the `FINANCE_*` / `GOOGLE_*` settings |
 | `backend/requirements.txt` | Adds `google-auth` and `requests` |
 | `frontend/src/lib/financeCompute.ts` | All the maths: totals, overdue, due in the next 30 days, running balances, flags |
-| `frontend/src/app/finance/page.tsx` | The page and its six tabs |
-| `frontend/src/app/components/Sidebar.tsx` + `NavIcons.tsx` | The **Finance** menu item and wallet icon |
+| `frontend/src/app/finance/page.tsx` | The page, the Set / Enter / Change PIN screens, auto-lock, and the six tabs |
+| `frontend/src/lib/financeAccess.ts` | Asks `/access` once per login, so the menu knows whether to show Finance |
+| `frontend/src/app/components/Sidebar.tsx` + `NavIcons.tsx` | The **Finance** menu item (owner only) and wallet icon |
 
 ---
 
@@ -101,6 +120,24 @@ Add these on **both** services (`stock-intelligence-api-dev` and `stock-intellig
 | `FINANCE_SHEET_ID` | The long ID in the Sheet's link, between `/d/` and `/edit` |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | The whole JSON key file, pasted as one value |
 | `FINANCE_ALLOWED_EMAILS` | Email(s) allowed to open Finance. Comma-separated, for example `a@example.com,b@example.com`. Must match the Supabase login email |
+
+**Finance PIN:** nothing to add on Render. Open Finance and set your PIN there. The backend needs working `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (already used for checkpoints) to save it.
+
+Optional PIN settings:
+
+| Variable | What it does |
+|----------|--------------|
+| `FINANCE_PIN_RESET` | Forgot your PIN? Set this to any new word (for example `reset1`, next time `reset2`). Finance then asks you to set a new PIN. Leave it as it is afterwards |
+| `FINANCE_PIN_HASH` | Override: a PIN hash made on your own computer with `python scripts/make_pin_hash.py`. When set, it wins over the in-app PIN, and **Change PIN** is turned off |
+
+### Forgot your PIN
+
+Pick one:
+
+1. **Render:** the service → **Environment** → add or change `FINANCE_PIN_RESET` to a word you haven't used before → **Save Changes**. After the redeploy, Finance shows "Set your Finance PIN".
+2. **Upstash:** console → your database → **Data Browser** → delete the key `finance:pin_hash` (or `finance:pin_hash:<your reset word>` if you used `FINANCE_PIN_RESET`).
+
+If dev and prod use the same Redis, a reset by key affects both. Never send your PIN in chat, GitHub or this repo. To change a PIN you still know, unlock Finance and press **Change PIN**.
 
 Also on Render:
 
@@ -242,8 +279,8 @@ Same as every feature (`BRANCH_DEPLOY_FLOW.md`, `RELEASE_RUNBOOK.md`):
 1. `git checkout dev` and `git pull origin dev`.
 2. Make the change, commit, `git push origin dev`.
 3. Check the dev app badge shows `DEV | <new sha>`. If it is stuck, see section 4.1 of `BRANCH_DEPLOY_FLOW.md` (Vercel rate limit).
-4. Test Finance on the dev app with your account, and check another account still sees "This page is not available for this account."
-5. If you added a backend setting, add it on the **prod** Render service before releasing.
+4. Test Finance on the dev app with your account (it should ask for your PIN), and check another account doesn't see Finance in the menu and gets "This page is not available for this account." at `/finance`.
+5. If you added a backend setting, add it on the **prod** Render service before releasing. (The PIN lock needs no new setting, only working Upstash Redis settings.)
 6. Open a PR `dev -> main`, review, merge. Add the CHANGELOG entry and bump the version as usual.
 
 ---
@@ -261,19 +298,30 @@ Same as every feature (`BRANCH_DEPLOY_FLOW.md`, `RELEASE_RUNBOOK.md`):
 | Page loads slowly or fails the first time | Render free tier was asleep (cold start, about a minute) | Wait and press Refresh |
 | A total looks wrong | A header was renamed, a date is stored as text, or a Status/Type value is spelled differently | Check section 5 |
 | "Missing tabs in the Sheet: …" banner | Google returned fewer tabs than expected | Check the tab names in section 5 |
+| No **Finance** in the menu, though you are the owner | `/access` said no: your email is not in `FINANCE_ALLOWED_EMAILS`, or the server was asleep when you logged in | Check the setting, then reload the app |
+| "Could not reach the PIN store (Upstash Redis)…" | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` missing or wrong on that Render service | Copy the working values from the other service, or from the Upstash console (REST API section) |
+| "The saved Finance PIN is not valid…" | A broken value in Redis or in `FINANCE_PIN_HASH` | Reset the PIN (section 3.3, Forgot your PIN) |
+| "A PIN is already set…" on the Set screen | A PIN was set from another device or on the other service | Enter that PIN, or reset it |
+| No **Change PIN** button | The PIN comes from `FINANCE_PIN_HASH` on Render | Remove that setting to manage the PIN in the app |
+| "Wrong PIN. N tries left." | Typo, or the hash on this service was made from another PIN | Try again, or make a new hash |
+| "Too many wrong PINs. Try again in … minutes." | 5 wrong PINs in a row | Wait 15 minutes (a redeploy also clears it) |
+| "Your unlock ran out. Enter your PIN again." | The 15-minute unlock ended, or the server restarted | Enter the PIN again |
 | Finance works on prod but not dev (or the other way) | Settings differ between the two Render services, or dev is not on branch `dev` | Compare settings and the branch on both services |
 
 Quick backend checks:
 
 - Dev API health: `https://stock-intelligence-api-dev.onrender.com/health`
 - Prod API health: `https://stock-intelligence-api.onrender.com/health`
-- `GET /api/v1/finance/data` without a login should return **401** (when `AUTH_REQUIRED=true`). With a non-owner login it should return **403**.
+- `GET /api/v1/finance/data` without a login should return **401** (when `AUTH_REQUIRED=true`). With a non-owner login it should return **403**. With the owner login but no unlock token it should return **423**.
 
 ---
 
 ## 9) Security notes
 
-- **Two locks:** a valid Supabase login **and** an email in `FINANCE_ALLOWED_EMAILS`. With no list set, nobody gets in.
+- **Three locks:** a valid Supabase login, an email in `FINANCE_ALLOWED_EMAILS`, and the Finance PIN. With no list set, nobody gets in.
+- **Setting the PIN:** only the allowed account can, and only while no PIN exists (Redis `SET NX`). If Redis can't be read, the server refuses rather than treating it as "no PIN". Until you set a PIN, anyone using your logged-in session could set one, so set it soon after release.
+- **PIN:** only a PBKDF2 hash (300,000 rounds, random salt) is stored, in Upstash Redis (or `FINANCE_PIN_HASH` on Render). Changing it needs an unlock and the current PIN. The server checks it, allows 5 wrong tries, then waits 15 minutes. Unlock tokens last 15 minutes at most, live only in the page's memory (not in browser storage), and **Lock** ends them on the server too.
+- **Menu:** other accounts don't see Finance. The `/access` route tells them only `allowed: false`.
 - **Read-only access:** Viewer on one Sheet, read-only scope. The app cannot edit or delete anything in Google.
 - **Secrets live only in Render.** Never in the repo, `.env.example` (placeholders only), GitHub issues or PR text.
 - **Keep Supabase sign-ups off.**
@@ -283,4 +331,4 @@ Quick backend checks:
 - **Browser:** responses are `no-store`, so the browser does not keep a copy.
 
 Memory trick:
-- "Login + List + Viewer = safe"
+- "Login + List + PIN + Viewer = safe"

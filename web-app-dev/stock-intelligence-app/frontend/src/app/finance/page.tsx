@@ -1,12 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { authedFetch } from "@/lib/authedFetch";
+import { fetchFinanceAccess, type FinanceAccess } from "@/lib/financeAccess";
+import { useAuth } from "../context/AuthContext";
 import { computeFinance, type FinanceData, type FinanceSummary, type LedgerEntry } from "@/lib/financeCompute";
 import PageHeader from "../components/PageHeader";
 
-// Owner-only page. The backend checks the login email before sending any data,
-// and the data is read live from a private Google Sheet. Nothing is stored here.
+// Owner-only page. The backend checks the login email AND a PIN unlock before
+// sending any data, and the data is read live from a private Google Sheet.
+// Nothing is stored in the browser: the unlock token and the data live only in
+// memory and are dropped when the page locks.
+
+/** Lock again after this long with no taps, clicks, keys or scrolling. */
+const IDLE_LOCK_MS = 5 * 60 * 1000;
 
 const TABS = [
     { id: "overview", label: "Overview" },
@@ -390,72 +397,366 @@ function ToCheck({ R }: { R: FinanceSummary }) {
     );
 }
 
+function PinInput({ value, onChange, label, autoFocus }: { value: string; onChange: (v: string) => void; label: string; autoFocus?: boolean }) {
+    return (
+        <label className="mt-3 block text-left">
+            <span className="text-[11px] text-terminal-muted">{label}</span>
+            <input
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="off"
+                autoFocus={autoFocus}
+                maxLength={8}
+                value={value}
+                onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                aria-label={label}
+                className="mt-1 w-full rounded-md border border-terminal-border bg-terminal-bg px-3 py-3 text-center text-xl tracking-[0.5em] text-terminal-text outline-none focus:border-bb-orange"
+            />
+        </label>
+    );
+}
+
+function LockIcon() {
+    return (
+        <svg className="mx-auto h-8 w-8 text-bb-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="10" rx="2" strokeWidth={1.8} />
+            <path d="M8 11V8a4 4 0 0 1 8 0v3" strokeWidth={1.8} strokeLinecap="round" />
+        </svg>
+    );
+}
+
+type PinMode = "unlock" | "set" | "change";
+
+/** One form for the three PIN screens. The PINs live only in this form's state and are cleared on submit. */
+function PinForm({ mode, onSubmit, onCancel, busy, message, note }: {
+    mode: PinMode;
+    onSubmit: (pins: { pin: string; current?: string }) => void;
+    onCancel?: () => void;
+    busy: boolean;
+    message: string | null;
+    note: string | null;
+}) {
+    const [current, setCurrent] = useState("");
+    const [pin, setPin] = useState("");
+    const [again, setAgain] = useState("");
+    const [localError, setLocalError] = useState<string | null>(null);
+    const needsAgain = mode !== "unlock";
+    const title = mode === "unlock" ? "Finance is locked" : mode === "set" ? "Set your Finance PIN" : "Change your PIN";
+    const intro =
+        mode === "unlock"
+            ? "Enter your PIN to see your amounts."
+            : mode === "set"
+              ? "Choose a PIN of 4 to 8 digits. You'll enter it each time you open Finance. Only a scrambled version is saved."
+              : "Enter your current PIN, then the new one twice.";
+    const ready = pin.length >= 4 && (!needsAgain || again.length >= 4) && (mode !== "change" || current.length >= 4);
+
+    return (
+        <form
+            className="glass-card mx-auto w-full max-w-xs p-5 text-center"
+            onSubmit={(e) => {
+                e.preventDefault();
+                if (!ready || busy) return;
+                if (needsAgain && pin !== again) {
+                    setLocalError("The two new PINs don't match.");
+                    setPin("");
+                    setAgain("");
+                    return;
+                }
+                setLocalError(null);
+                onSubmit({ pin, current: mode === "change" ? current : undefined });
+                setCurrent("");
+                setPin("");
+                setAgain("");
+            }}
+        >
+            <LockIcon />
+            <h2 className="mt-2 text-base font-semibold text-terminal-text">{title}</h2>
+            <p className="mt-1 text-xs text-terminal-muted">{intro}</p>
+            {note && <p className="mt-2 text-xs text-terminal-muted">{note}</p>}
+            {mode === "change" && <PinInput label="Current PIN" value={current} onChange={setCurrent} autoFocus />}
+            <PinInput label={mode === "unlock" ? "PIN" : "New PIN"} value={pin} onChange={setPin} autoFocus={mode !== "change"} />
+            {needsAgain && <PinInput label="New PIN again" value={again} onChange={setAgain} />}
+            {(localError || message) && <p className="mt-2 text-xs text-bb-red" role="alert">{localError || message}</p>}
+            <button type="submit" className="btn-primary mt-4 w-full" disabled={busy || !ready}>
+                {busy ? "Checking..." : mode === "unlock" ? "Unlock" : mode === "set" ? "Save PIN and open" : "Change PIN"}
+            </button>
+            {onCancel && (
+                <button type="button" className="btn-ghost mt-2 w-full" onClick={onCancel} disabled={busy}>
+                    Cancel
+                </button>
+            )}
+        </form>
+    );
+}
+
 export default function FinancePage() {
+    const { user } = useAuth();
+    const [access, setAccess] = useState<FinanceAccess | null>(null);
     const [tab, setTab] = useState<TabId>("overview");
     const [raw, setRaw] = useState<FinanceData | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(false);
+    const [unlocked, setUnlocked] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [pinError, setPinError] = useState<string | null>(null);
+    const [lockNote, setLockNote] = useState<string | null>(null);
+    const [changing, setChanging] = useState(false);
+    const [changeNote, setChangeNote] = useState<string | null>(null);
+    // Unlock token: memory only, never localStorage or cookies.
+    const tokenRef = useRef<string | null>(null);
+
+    // Fresh check every time the page opens, so a PIN set or reset elsewhere shows up.
+    useEffect(() => {
+        let alive = true;
+        setAccess(null);
+        if (!user?.id) return;
+        fetchFinanceAccess(user.id, true).then((a) => {
+            if (alive) setAccess(a);
+        });
+        return () => {
+            alive = false;
+        };
+    }, [user?.id]);
+
+    /** Drop the data and the token, and tell the server to end the unlock. */
+    const lock = useCallback((note: string | null = null) => {
+        const hadToken = tokenRef.current !== null;
+        tokenRef.current = null;
+        setRaw(null);
+        setUnlocked(false);
+        setChanging(false);
+        setChangeNote(null);
+        setError(null);
+        setLockNote(note);
+        if (hadToken) {
+            authedFetch("/api/v1/finance/lock", { method: "POST", keepalive: true }).catch(() => undefined);
+        }
+    }, []);
 
     const load = useCallback(async (refresh = false) => {
+        const token = tokenRef.current;
+        if (!token) return;
         setLoading(true);
         setError(null);
         try {
-            const res = await authedFetch(`/api/v1/finance/data${refresh ? "?refresh=true" : ""}`, { cache: "no-store" });
+            const res = await authedFetch(`/api/v1/finance/data${refresh ? "?refresh=true" : ""}`, {
+                cache: "no-store",
+                headers: { "X-Finance-Unlock": token },
+            });
+            if (res.status === 423) {
+                lock("Your unlock ran out. Enter your PIN again.");
+                return;
+            }
             if (res.status === 403) throw new Error("This page is not available for this account.");
             if (!res.ok) {
                 const body = await res.json().catch(() => null);
                 throw new Error(body?.detail || `Could not load finance data (${res.status}).`);
             }
-            setRaw((await res.json()) as FinanceData);
+            const data = (await res.json()) as FinanceData;
+            if (tokenRef.current === token) setRaw(data); // ignore if it locked meanwhile
         } catch (e) {
             setError(e instanceof Error ? e.message : "Could not load finance data.");
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [lock]);
 
+    /** POST a PIN action; on success keep the new token. Returns true if it worked. */
+    const pinCall = useCallback(async (path: string, body: object, withToken = false): Promise<boolean> => {
+        setBusy(true);
+        setPinError(null);
+        try {
+            const headers: Record<string, string> = { "Content-Type": "application/json" };
+            if (withToken && tokenRef.current) headers["X-Finance-Unlock"] = tokenRef.current;
+            const res = await authedFetch(`/api/v1/finance/${path}`, {
+                method: "POST",
+                cache: "no-store",
+                headers,
+                body: JSON.stringify(body),
+            });
+            const data = await res.json().catch(() => null);
+            if (res.status === 423) {
+                lock("Your unlock ran out. Enter your PIN again.");
+                return false;
+            }
+            if (res.status === 409 && path !== "change-pin") {
+                // PIN state changed elsewhere (set / not set): re-read it.
+                if (user?.id) setAccess(await fetchFinanceAccess(user.id, true));
+            }
+            if (!res.ok || !data?.token) {
+                setPinError(data?.detail || `Could not do that (${res.status}).`);
+                return false;
+            }
+            tokenRef.current = data.token as string;
+            return true;
+        } catch (e) {
+            setPinError(e instanceof Error ? e.message : "Could not reach the server. Check your connection.");
+            return false;
+        } finally {
+            setBusy(false);
+        }
+    }, [lock, user?.id]);
+
+    const unlockWith = useCallback(async (pin: string) => {
+        if (await pinCall("unlock", { pin })) {
+            setLockNote(null);
+            setUnlocked(true);
+            await load();
+        }
+    }, [pinCall, load]);
+
+    const setFirstPin = useCallback(async (pin: string) => {
+        if (await pinCall("set-pin", { pin })) {
+            setAccess((a) => (a ? { ...a, pinState: "set", pinSource: "app" } : a));
+            setLockNote(null);
+            setUnlocked(true);
+            await load();
+        }
+    }, [pinCall, load]);
+
+    const changePinTo = useCallback(async (current: string, pin: string) => {
+        if (await pinCall("change-pin", { current_pin: current, new_pin: pin }, true)) {
+            setChanging(false);
+            setChangeNote("PIN changed. Use the new PIN from now on.");
+        }
+    }, [pinCall]);
+
+    // Auto-lock: after IDLE_LOCK_MS without use, and as soon as the page is hidden
+    // (another browser tab, another app, phone screen off).
     useEffect(() => {
-        load();
-    }, [load]);
+        if (!unlocked) return;
+        let timer = window.setTimeout(() => lock("Locked after 5 minutes without use."), IDLE_LOCK_MS);
+        const bump = () => {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => lock("Locked after 5 minutes without use."), IDLE_LOCK_MS);
+        };
+        const onHide = () => {
+            if (document.hidden) lock("Locked when you left the page.");
+        };
+        const onPageHide = () => lock();
+        const events = ["pointerdown", "keydown", "touchstart", "wheel"] as const;
+        events.forEach((ev) => window.addEventListener(ev, bump, { passive: true }));
+        window.addEventListener("scroll", bump, { passive: true, capture: true });
+        document.addEventListener("visibilitychange", onHide);
+        window.addEventListener("pagehide", onPageHide);
+        return () => {
+            window.clearTimeout(timer);
+            events.forEach((ev) => window.removeEventListener(ev, bump));
+            window.removeEventListener("scroll", bump, { capture: true });
+            document.removeEventListener("visibilitychange", onHide);
+            window.removeEventListener("pagehide", onPageHide);
+        };
+    }, [unlocked, lock]);
+
+    // Leaving the Finance page locks it too.
+    useEffect(() => () => lock(), [lock]);
 
     const R = useMemo(() => (raw ? computeFinance(raw) : null), [raw]);
+
+    if (access === null) {
+        return (
+            <div className="page-shell">
+                <div className="glass-card p-6 text-center text-sm text-terminal-muted">Checking access... The server may take up to a minute to wake up.</div>
+            </div>
+        );
+    }
+    if (!access.allowed) {
+        return (
+            <div className="page-shell">
+                <div className="glass-card p-6 text-center text-sm text-terminal-muted">This page is not available for this account.</div>
+            </div>
+        );
+    }
+
+    const canChangePin = access.pinSource !== "render";
 
     return (
         <div className="page-shell">
             <PageHeader
                 module="Finance"
                 title="Personal finance"
-                description={raw?.updatedAt ? `Live from your Google Sheet · updated ${raw.updatedAt}` : "Live from your Google Sheet"}
+                description={
+                    !unlocked
+                        ? "Locked"
+                        : raw?.updatedAt
+                          ? `Live from your Google Sheet · updated ${raw.updatedAt}`
+                          : "Live from your Google Sheet"
+                }
                 actions={
-                    <button type="button" className="btn-ghost" onClick={() => load(true)} disabled={loading}>
-                        {loading ? "Loading..." : "Refresh"}
-                    </button>
+                    unlocked ? (
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <button type="button" className="btn-ghost" onClick={() => load(true)} disabled={loading}>
+                                {loading ? "Loading..." : "Refresh"}
+                            </button>
+                            {canChangePin && (
+                                <button type="button" className="btn-ghost" onClick={() => { setPinError(null); setChangeNote(null); setChanging(true); }}>
+                                    Change PIN
+                                </button>
+                            )}
+                            <button type="button" className="btn-ghost" onClick={() => lock("Locked.")}>
+                                Lock
+                            </button>
+                        </div>
+                    ) : undefined
                 }
             />
 
-            <div className="flex gap-1 overflow-x-auto pb-1">
-                {TABS.map((t) => (
-                    <button key={t.id} type="button" onClick={() => setTab(t.id)}
-                        className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === t.id ? "bg-bb-orange/15 text-bb-orange" : "text-terminal-muted hover:text-terminal-text"}`}>
-                        {t.label}
-                    </button>
-                ))}
-            </div>
-
-            {raw?.missingTabs && raw.missingTabs.length > 0 && (
-                <div className="glass-card border-bb-amber/50 p-3 text-xs text-bb-amber">Missing tabs in the Sheet: {raw.missingTabs.join(", ")}</div>
+            {!unlocked && access.pinState === "unavailable" && (
+                <div className="glass-card mx-auto max-w-md p-5 text-center text-sm text-bb-amber">
+                    {access.pinMessage || "The PIN check isn't available on this server right now, so Finance stays locked."}
+                </div>
             )}
-            {error && <div className="glass-card border-bb-red/50 p-4 text-sm text-bb-red">{error}</div>}
-            {!R && loading && !error && (
-                <div className="glass-card p-6 text-center text-sm text-terminal-muted">Loading your finance data... The server may take up to a minute to wake up.</div>
+            {!unlocked && access.pinState === "not_set" && (
+                <div className="flex min-h-[55vh] items-center justify-center px-2">
+                    <PinForm mode="set" onSubmit={({ pin }) => setFirstPin(pin)} busy={busy} message={pinError} note={null} />
+                </div>
+            )}
+            {!unlocked && access.pinState === "set" && (
+                <div className="flex min-h-[55vh] items-center justify-center px-2">
+                    <PinForm mode="unlock" onSubmit={({ pin }) => unlockWith(pin)} busy={busy} message={pinError} note={lockNote} />
+                </div>
             )}
 
-            {R && tab === "overview" && <Overview R={R} />}
-            {R && tab === "emi" && <EmiLoans R={R} />}
-            {R && tab === "chits" && <Chits R={R} />}
-            {R && tab === "school" && <School R={R} />}
-            {R && tab === "people" && <People R={R} />}
-            {R && tab === "check" && <ToCheck R={R} />}
+            {unlocked && changing && (
+                <PinForm
+                    mode="change"
+                    onSubmit={({ pin, current }) => changePinTo(current || "", pin)}
+                    onCancel={() => { setChanging(false); setPinError(null); }}
+                    busy={busy}
+                    message={pinError}
+                    note={null}
+                />
+            )}
+            {unlocked && changeNote && <div className="glass-card border-bb-green/50 p-3 text-xs text-bb-green">{changeNote}</div>}
+
+            {unlocked && (
+                <>
+                    <div className="flex gap-1 overflow-x-auto pb-1">
+                        {TABS.map((t) => (
+                            <button key={t.id} type="button" onClick={() => setTab(t.id)}
+                                className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === t.id ? "bg-bb-orange/15 text-bb-orange" : "text-terminal-muted hover:text-terminal-text"}`}>
+                                {t.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {raw?.missingTabs && raw.missingTabs.length > 0 && (
+                        <div className="glass-card border-bb-amber/50 p-3 text-xs text-bb-amber">Missing tabs in the Sheet: {raw.missingTabs.join(", ")}</div>
+                    )}
+                    {error && <div className="glass-card border-bb-red/50 p-4 text-sm text-bb-red">{error}</div>}
+                    {!R && loading && !error && (
+                        <div className="glass-card p-6 text-center text-sm text-terminal-muted">Loading your finance data...</div>
+                    )}
+
+                    {R && tab === "overview" && <Overview R={R} />}
+                    {R && tab === "emi" && <EmiLoans R={R} />}
+                    {R && tab === "chits" && <Chits R={R} />}
+                    {R && tab === "school" && <School R={R} />}
+                    {R && tab === "people" && <People R={R} />}
+                    {R && tab === "check" && <ToCheck R={R} />}
+                </>
+            )}
         </div>
     );
 }
