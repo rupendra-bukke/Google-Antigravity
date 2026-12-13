@@ -2,7 +2,7 @@
 
 > **Open this file first.** All live URLs, workflow, services, and documentation links in one place.  
 > **Repo:** [github.com/rupendra-bukke/Google-Antigravity](https://github.com/rupendra-bukke/Google-Antigravity)  
-> **GitHub login:** username `rupendra-bukke` · email `bukke.rupendra@gmail.com`  
+> **GitHub login:** username `rupendra-bukke` (login email is kept out of this public repo)  
 > **Current release:** `v2026.08.09-01`  
 > **Last updated:** 2026-08-09
 
@@ -15,7 +15,7 @@
 | **Dev / Preview** | `dev` | [trade-craft-app-git-dev (Vercel Preview)](https://trade-craft-app-git-dev-rupendra-bukkes-projects.vercel.app/) | `trade-craft-app` (preview) | Test changes before prod |
 | **Production** | `main` | [trade-craft-rb.vercel.app](https://trade-craft-rb.vercel.app/) | `trade-craft-app` (production) | Live app for daily use |
 
-**Vercel login:** [vercel.com/dashboard](https://vercel.com/dashboard) → account `rupendra-bukkes-projects` → email `bukke.rupendra@gmail.com` *(confirm)*
+**Vercel login:** [vercel.com/dashboard](https://vercel.com/dashboard) → account `rupendra-bukkes-projects` → sign in with your usual account
 
 ### App pages (add to base URL)
 
@@ -44,16 +44,16 @@ Frontend calls backend via `/api/*` rewrite — you normally use the frontend UR
 
 ## Quick Links — Cloud Services & Dashboards
 
-> **Login info:** Update this section when you change accounts. Tell the agent: *"Update README login info for [service]"*.
+> **Login info:** Never put email addresses, passwords or keys here: this repo is public. Update this section when you change accounts. Tell the agent: *"Update README login info for [service]"*.
 
 | Service | Dashboard | Account / username | Login email | Project / resource name |
 |---------|-----------|-------------------|-------------|-------------------------|
-| **GitHub** | [Repo](https://github.com/rupendra-bukke/Google-Antigravity) | `rupendra-bukke` | `bukke.rupendra@gmail.com` | `Google-Antigravity` |
-| **Vercel** | [Dashboard](https://vercel.com/dashboard) | `rupendra-bukkes-projects` (team) | `bukke.rupendra@gmail.com` *(confirm)* | `trade-craft-app` |
+| **GitHub** | [Repo](https://github.com/rupendra-bukke/Google-Antigravity) | `rupendra-bukke` | your account email | `Google-Antigravity` |
+| **Vercel** | [Dashboard](https://vercel.com/dashboard) | `rupendra-bukkes-projects` (team) | your account email | `trade-craft-app` |
 | **Render** | [Dashboard](https://dashboard.render.com) | *[update me]* | *[update me]* | `stock-intelligence-api` (prod), `stock-intelligence-api-dev` (dev) |
 | **Supabase** | [Dashboard](https://supabase.com/dashboard) | *[update me]* | *[update me]* | *[update me — your project name]* |
 | **Upstash** | [Console](https://console.upstash.com) | *[update me]* | *[update me]* | Redis DB for checkpoints + cache |
-| **Google AI Studio** | [API Keys](https://aistudio.google.com/apikey) | Google account | `bukke.rupendra@gmail.com` *(confirm)* | Gemini API key → `GEMINI_API_KEY` on Render |
+| **Google AI Studio** | [API Keys](https://aistudio.google.com/apikey) | Google account | your account email | Gemini API key → `GEMINI_API_KEY` on Render |
 
 ### Trade-Craft app login (end users)
 
@@ -63,7 +63,7 @@ This is **not** a cloud dashboard login — it is the email/password you use ins
 |-------|--------|
 | **Login page (dev)** | [Dev Login](https://trade-craft-app-git-dev-rupendra-bukkes-projects.vercel.app/login) |
 | **Login page (prod)** | [Prod Login](https://trade-craft-rb.vercel.app/login) |
-| **Test user email** | `rupendra.test@gmail.com` |
+| **Test user email** | *(see Supabase → Authentication → Users; not stored in this public repo)* |
 | **Password** | *(set in Supabase → Authentication → Users — not stored in this repo)* |
 | **Managed in** | [Supabase Dashboard](https://supabase.com/dashboard) → Authentication → Users |
 
@@ -205,6 +205,8 @@ stock-intelligence-app/
 | **Beginner walkthrough** | `BEGINNER_SYSTEM_GUIDE.md` |
 | **Which docs are active** | `DOCS_INDEX.md` |
 | **Finance page (setup, Sheet, fixes)** | `FINANCE_PAGE.md` |
+| **Every online service, free-tier rules, upkeep** | `SERVICES_AND_MAINTENANCE.md` |
+| **Short "I've been away" routine** | `KEEP_SERVICES_RUNNING.md` |
 
 ---
 
@@ -328,6 +330,8 @@ Details: [PROJECT_REFERENCE_AND_ROADMAP.md](./PROJECT_REFERENCE_AND_ROADMAP.md)
 The keepalive workflow reuses the same four `CHECKPOINT_CRON_*` GitHub secrets. It calls `GET /health/keepalive` on each Render backend, which pings Supabase Auth and touches Upstash Redis using env vars already configured on Render.
 
 What you need to do yourself (weekly sign-in, Supabase restore, monthly Actions check): [KEEP_SERVICES_RUNNING.md](./KEEP_SERVICES_RUNNING.md)
+
+What each service is, why we use it, and its free-tier rules: [SERVICES_AND_MAINTENANCE.md](./SERVICES_AND_MAINTENANCE.md)
 
 ---
 

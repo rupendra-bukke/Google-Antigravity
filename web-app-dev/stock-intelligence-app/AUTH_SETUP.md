@@ -28,7 +28,7 @@ Common causes:
    - **anon public** key OR **publishable** key (not the `service_role` secret)
 
 5. Go to **Authentication** → **Users**
-6. Confirm your test user exists (e.g. `rupendra.test@gmail.com`)
+6. Confirm your test user exists (Supabase → Authentication → Users)
    - If not: **Add user** → **Create new user** with email + password
 
 ---
