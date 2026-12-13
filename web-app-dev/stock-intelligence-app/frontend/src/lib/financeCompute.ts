@@ -16,6 +16,7 @@ export interface FinanceData {
     missingTabs?: string[];
     friend?: FinanceRow[];
     school?: FinanceRow[];
+    schoolPayments?: FinanceRow[];
     chitSets?: FinanceRow[];
     chitPayments?: FinanceRow[];
     emi?: FinanceRow[];
@@ -46,9 +47,15 @@ export interface ChitSet {
     count: number; paidCount: number; lastDate: string; prize: string; flag: boolean; inst: ChitInstalment[];
 }
 export interface Fee {
-    id: string; child: string; grade: string; type: string; dueDate: string; due: number; paid: number;
+    id: string; child: string; grade: string; year: string; type: string; dueDate: string; due: number; paid: number;
     balance: number; status: "Paid" | "Partial" | "Due"; flag: boolean;
 }
+/** One lump sum paid to the school (School Payments tab). */
+export interface SchoolPayment {
+    id: string; date: string; year: string; amount: number; method: string; splitNote: string; flag: boolean;
+}
+/** Money paid to the school vs. what the school has split onto fee rows, per academic year. */
+export interface SchoolYear { year: string; paidToSchool: number; split: number; unsplit: number; count: number }
 export interface Child { name: string; grade: string; due: number; paid: number; balance: number; fees: Fee[] }
 export interface LedgerEntry {
     i: number; id: string; date: string; approx: boolean; person: string; type: string; desc: string;
@@ -73,6 +80,9 @@ export interface FinanceSummary {
     loans: Loan[]; loanOutstanding: number; loanInterestMonthly: number;
     chits: ChitSet[]; chitPaid: number; chitRemaining: number; chitCommitment: number; chitMonthly: number;
     fees: Fee[]; children: Child[]; schoolOutstanding: number; schoolUndated: number;
+    schoolDue: number; schoolSplit: number;
+    schoolPayments: SchoolPayment[]; schoolYears: SchoolYear[];
+    schoolPaidToSchool: number; schoolUnsplit: number; schoolStillToPay: number;
     ledger: LedgerEntry[]; friendCredit: number; friendDebit: number; friendNet: number; people: Person[];
     family: FamilyEntry[]; familyDue: number; familyReceived: number; familyRemaining: number;
     debts: Debt[]; debtsOpen: number;
@@ -219,6 +229,7 @@ export function computeFinance(data: FinanceData): FinanceSummary {
         const dueDate = isoDate(get(r, "Due Date"));
         const f: Fee = {
             id: str(get(r, "Fee ID")), child: str(get(r, "Child")) || "Child", grade: str(get(r, "Grade")),
+            year: str(get(r, "Academic Year")),
             type: str(get(r, "Fee Type")), dueDate, due, paid, balance,
             status: balance === 0 ? "Paid" : paid > 0 ? "Partial" : "Due", flag: yes(get(r, "Needs Check")),
         };
@@ -238,6 +249,40 @@ export function computeFinance(data: FinanceData): FinanceSummary {
     }
     const schoolOutstanding = sum(fees, (f) => f.balance);
     const schoolUndated = fees.filter((f) => f.balance > 0 && !f.dueDate).length;
+    const schoolDue = sum(fees, (f) => f.due);
+    const schoolSplit = sum(fees, (f) => f.paid);
+
+    // School payments: lump sums the school later splits between the children.
+    // Not yet split = paid to the school minus what the school has put on fee
+    // rows, per academic year. Years with no payment rows are left out, so fee
+    // rows from before this tab existed do not count as negative.
+    const spRows = data.schoolPayments ?? [];
+    countFlags("School Payments", spRows);
+    const schoolPayments: SchoolPayment[] = spRows
+        .map((r) => ({
+            id: str(get(r, "Payment ID")), date: isoDate(get(r, "Date")), year: str(get(r, "Academic Year")),
+            amount: num(get(r, "Amount")), method: str(get(r, "Payment Method")), splitNote: str(get(r, "Split Note")),
+            flag: yes(get(r, "Needs Check")),
+        }))
+        .sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
+    const schoolYears: SchoolYear[] = [];
+    for (const p of schoolPayments) {
+        let y = schoolYears.find((x) => x.year === p.year);
+        if (!y) {
+            y = { year: p.year, paidToSchool: 0, split: 0, unsplit: 0, count: 0 };
+            schoolYears.push(y);
+        }
+        y.paidToSchool += p.amount; y.count++;
+    }
+    for (const y of schoolYears) {
+        y.split = sum(fees.filter((f) => f.year === y.year), (f) => f.paid);
+        y.unsplit = y.paidToSchool - y.split;
+    }
+    schoolYears.sort((a, b) => b.year.localeCompare(a.year));
+    const schoolPaidToSchool = sum(schoolPayments, (p) => p.amount);
+    const schoolUnsplit = sum(schoolYears, (y) => y.unsplit);
+    // Money already paid but not yet split still reduces what is left to pay.
+    const schoolStillToPay = Math.max(schoolOutstanding - Math.max(schoolUnsplit, 0), 0);
 
     // Friend ledger: running balance = credit - debit, in date order
     const fl = data.friend ?? [];
@@ -305,12 +350,13 @@ export function computeFinance(data: FinanceData): FinanceSummary {
         loans, loanOutstanding, loanInterestMonthly,
         chits, chitPaid, chitRemaining, chitCommitment, chitMonthly,
         fees, children, schoolOutstanding, schoolUndated,
+        schoolDue, schoolSplit, schoolPayments, schoolYears, schoolPaidToSchool, schoolUnsplit, schoolStillToPay,
         ledger, friendCredit, friendDebit, friendNet: friendCredit - friendDebit, people,
         family, familyDue, familyReceived, familyRemaining: familyDue - familyReceived,
         debts, debtsOpen,
         checks, checksOpen,
         monthlyOutflow: emiMonthly + insuranceMonthly + chitMonthly + loanInterestMonthly,
-        stillToPay: chitRemaining + loanOutstanding + schoolOutstanding,
+        stillToPay: chitRemaining + loanOutstanding + schoolStillToPay,
         overdueAmount: sum(overdue, (x) => x.amount),
         flagTotal: Object.values(needsCheck).reduce((a, n) => a + n, 0),
     };

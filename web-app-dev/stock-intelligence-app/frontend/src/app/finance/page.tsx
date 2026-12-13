@@ -123,7 +123,8 @@ function Overview({ R }: { R: FinanceSummary }) {
                 <Kpi label="Overdue" value={money(R.overdueAmount)} hint={`${R.overdue.length} item(s)`} tone={R.overdue.length ? "bad" : "good"} />
                 <Kpi label="Friend ledger" value={money(R.friendNet)} hint="Received minus given" />
                 <Kpi label="Loan outstanding" value={money(R.loanOutstanding)} hint={`${money(R.loanInterestMonthly)} interest a month`} />
-                <Kpi label="School fees due" value={money(R.schoolOutstanding)} hint={R.schoolUndated ? `${R.schoolUndated} fee(s) have no due date` : undefined} />
+                <Kpi label="School fees due" value={money(R.schoolStillToPay)}
+                    hint={R.schoolUnsplit > 0 ? `${money(R.schoolUnsplit)} paid, not yet split by school` : R.schoolUndated ? `${R.schoolUndated} fee(s) have no due date` : undefined} />
                 <Kpi label="Chits paid" value={money(R.chitPaid)} hint={`${money(R.chitRemaining)} left`} />
                 <Kpi label="To check" value={String(R.checksOpen)} hint="Open questions in the Sheet" tone={R.checksOpen ? "warn" : "good"} />
             </div>
@@ -223,22 +224,58 @@ function Chits({ R }: { R: FinanceSummary }) {
 }
 
 function School({ R }: { R: FinanceSummary }) {
+    const hasPayments = R.schoolPayments.length > 0;
+    const pct = R.schoolDue ? Math.round((R.schoolSplit / R.schoolDue) * 100) : 0;
     return (
         <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2">
-                <Kpi label="Outstanding" value={money(R.schoolOutstanding)} />
-                <Kpi label="Paid" value={money(R.children.reduce((a, c) => a + c.paid, 0))} />
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                <Kpi label="Total fees" value={money(R.schoolDue)} hint={`${R.children.length} child(ren)`} />
+                <Kpi label="Paid" value={money(hasPayments ? R.schoolPaidToSchool : R.schoolSplit)}
+                    hint={hasPayments ? `${R.schoolPayments.length} payment(s) to school` : undefined} tone="good" />
+                <Kpi label="Still to pay" value={money(R.schoolStillToPay)} tone={R.schoolStillToPay ? "bad" : "good"}
+                    hint={R.schoolUndated ? `${R.schoolUndated} fee(s) have no due date` : undefined} />
+                {hasPayments && (
+                    <Kpi label="Not yet split" value={money(R.schoolUnsplit)}
+                        hint={R.schoolUnsplit < 0 ? "School split more than the payments listed" : "Paid, school has not split it yet"}
+                        tone={R.schoolUnsplit === 0 ? "good" : "warn"} />
+                )}
             </div>
-            {R.children.length ? R.children.map((c) => (
-                <Card key={c.name} title={`${c.name}${c.grade ? ` · ${c.grade}` : ""}`}>
-                    <Row title="Balance" sub={`${money(c.paid)} paid of ${money(c.due)}`} right={money(c.balance)} tone={c.balance ? "bad" : "good"} />
-                    {c.fees.map((f) => (
-                        <Row key={f.id || f.type} title={f.type}
-                            sub={<>{f.dueDate ? `Due ${fmtDate(f.dueDate)}` : "No due date"} · {money(f.due)}<Flag on={f.flag} /></>}
-                            right={f.status === "Paid" ? <Chip tone="good">Paid</Chip> : <Chip tone={f.status === "Partial" ? "warn" : "bad"}>{`${f.status} ${money(f.balance)}`}</Chip>} />
+            <Card title="Paid so far">
+                <Bar pct={pct} />
+                <p className="text-xs text-terminal-muted">{money(R.schoolSplit)} split onto fees of {money(R.schoolDue)} ({pct}%)</p>
+            </Card>
+            {R.children.length ? (
+                <div className="grid gap-3 lg:grid-cols-2">
+                    {R.children.map((c) => (
+                        <Card key={c.name} title={`${c.name}${c.grade ? ` · ${c.grade}` : ""}`}>
+                            <Row title="Remaining" sub={`${money(c.paid)} paid of ${money(c.due)}`} right={money(c.balance)} tone={c.balance ? "bad" : "good"} />
+                            {c.fees.map((f) => (
+                                <Row key={f.id || f.type} title={f.type}
+                                    sub={<>{f.year && `${f.year} · `}{f.dueDate ? `Due ${fmtDate(f.dueDate)}` : "No due date"} · {money(f.due)}{f.paid > 0 && f.balance > 0 ? ` · ${money(f.paid)} paid` : ""}<Flag on={f.flag} /></>}
+                                    right={f.status === "Paid" ? <Chip tone="good">Paid</Chip> : <Chip tone={f.status === "Partial" ? "warn" : "bad"}>{`${f.status} ${money(f.balance)}`}</Chip>} />
+                            ))}
+                        </Card>
                     ))}
-                </Card>
-            )) : <Card><Empty text="No school fees." /></Card>}
+                </div>
+            ) : <Card><Empty text="No school fees." /></Card>}
+            <Card title="Payments to school">
+                {hasPayments ? (
+                    <>
+                        {R.schoolYears.map((y) => (
+                            <Row key={y.year || "none"} title={y.year || "No academic year"}
+                                sub={`${y.count} payment(s) · ${money(y.split)} split by school`}
+                                right={<>{money(y.paidToSchool)}{y.unsplit !== 0 && <div className="text-xs text-bb-amber">{money(y.unsplit)} not split</div>}</>} />
+                        ))}
+                        <div className="mt-2">
+                            {R.schoolPayments.map((p) => (
+                                <Row key={p.id || p.date} title={money(p.amount)}
+                                    sub={<>{fmtDate(p.date)}{p.method && ` · ${p.method}`}{p.splitNote && ` · ${p.splitNote}`}<Flag on={p.flag} /></>}
+                                    right={p.year} />
+                            ))}
+                        </div>
+                    </>
+                ) : <Empty text="No lump sums yet. Add them on the School Payments tab of the Sheet." />}
+            </Card>
         </div>
     );
 }
