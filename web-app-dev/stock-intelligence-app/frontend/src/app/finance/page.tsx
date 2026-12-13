@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { authedFetch } from "@/lib/authedFetch";
-import { useFinanceAccess } from "@/lib/financeAccess";
+import { fetchFinanceAccess, type FinanceAccess } from "@/lib/financeAccess";
 import { useAuth } from "../context/AuthContext";
 import { computeFinance, type FinanceData, type FinanceSummary, type LedgerEntry } from "@/lib/financeCompute";
 import PageHeader from "../components/PageHeader";
@@ -397,77 +397,127 @@ function ToCheck({ R }: { R: FinanceSummary }) {
     );
 }
 
-function PinLock({ onSubmit, busy, message, note, pinSet }: {
-    onSubmit: (pin: string) => void;
+function PinInput({ value, onChange, label, autoFocus }: { value: string; onChange: (v: string) => void; label: string; autoFocus?: boolean }) {
+    return (
+        <label className="mt-3 block text-left">
+            <span className="text-[11px] text-terminal-muted">{label}</span>
+            <input
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="off"
+                autoFocus={autoFocus}
+                maxLength={8}
+                value={value}
+                onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                aria-label={label}
+                className="mt-1 w-full rounded-md border border-terminal-border bg-terminal-bg px-3 py-3 text-center text-xl tracking-[0.5em] text-terminal-text outline-none focus:border-bb-orange"
+            />
+        </label>
+    );
+}
+
+function LockIcon() {
+    return (
+        <svg className="mx-auto h-8 w-8 text-bb-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="10" rx="2" strokeWidth={1.8} />
+            <path d="M8 11V8a4 4 0 0 1 8 0v3" strokeWidth={1.8} strokeLinecap="round" />
+        </svg>
+    );
+}
+
+type PinMode = "unlock" | "set" | "change";
+
+/** One form for the three PIN screens. The PINs live only in this form's state and are cleared on submit. */
+function PinForm({ mode, onSubmit, onCancel, busy, message, note }: {
+    mode: PinMode;
+    onSubmit: (pins: { pin: string; current?: string }) => void;
+    onCancel?: () => void;
     busy: boolean;
     message: string | null;
     note: string | null;
-    pinSet: boolean;
 }) {
+    const [current, setCurrent] = useState("");
     const [pin, setPin] = useState("");
+    const [again, setAgain] = useState("");
+    const [localError, setLocalError] = useState<string | null>(null);
+    const needsAgain = mode !== "unlock";
+    const title = mode === "unlock" ? "Finance is locked" : mode === "set" ? "Set your Finance PIN" : "Change your PIN";
+    const intro =
+        mode === "unlock"
+            ? "Enter your PIN to see your amounts."
+            : mode === "set"
+              ? "Choose a PIN of 4 to 8 digits. You'll enter it each time you open Finance. Only a scrambled version is saved."
+              : "Enter your current PIN, then the new one twice.";
+    const ready = pin.length >= 4 && (!needsAgain || again.length >= 4) && (mode !== "change" || current.length >= 4);
+
     return (
-        <div className="flex min-h-[55vh] items-center justify-center px-2">
-            <form
-                className="glass-card w-full max-w-xs p-5 text-center"
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    if (pin.length < 4 || busy) return;
-                    onSubmit(pin);
+        <form
+            className="glass-card mx-auto w-full max-w-xs p-5 text-center"
+            onSubmit={(e) => {
+                e.preventDefault();
+                if (!ready || busy) return;
+                if (needsAgain && pin !== again) {
+                    setLocalError("The two new PINs don't match.");
                     setPin("");
-                }}
-            >
-                <svg className="mx-auto h-8 w-8 text-bb-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <rect x="5" y="11" width="14" height="10" rx="2" strokeWidth={1.8} />
-                    <path d="M8 11V8a4 4 0 0 1 8 0v3" strokeWidth={1.8} strokeLinecap="round" />
-                </svg>
-                <h2 className="mt-2 text-base font-semibold text-terminal-text">Finance is locked</h2>
-                {pinSet ? (
-                    <p className="mt-1 text-xs text-terminal-muted">Enter your PIN to see your amounts.</p>
-                ) : (
-                    <p className="mt-1 text-xs text-bb-amber">
-                        The PIN is not set up yet. Add FINANCE_PIN_HASH on Render (see FINANCE_PAGE.md, section 3.3).
-                    </p>
-                )}
-                {note && <p className="mt-2 text-xs text-terminal-muted">{note}</p>}
-                {pinSet && (
-                    <>
-                        <input
-                            type="password"
-                            name="finance-pin"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            autoComplete="off"
-                            autoFocus
-                            maxLength={8}
-                            value={pin}
-                            onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
-                            aria-label="Finance PIN"
-                            className="mt-4 w-full rounded-md border border-terminal-border bg-terminal-bg px-3 py-3 text-center text-xl tracking-[0.5em] text-terminal-text outline-none focus:border-bb-orange"
-                        />
-                        {message && <p className="mt-2 text-xs text-bb-red" role="alert">{message}</p>}
-                        <button type="submit" className="btn-primary mt-4 w-full" disabled={busy || pin.length < 4}>
-                            {busy ? "Checking..." : "Unlock"}
-                        </button>
-                    </>
-                )}
-            </form>
-        </div>
+                    setAgain("");
+                    return;
+                }
+                setLocalError(null);
+                onSubmit({ pin, current: mode === "change" ? current : undefined });
+                setCurrent("");
+                setPin("");
+                setAgain("");
+            }}
+        >
+            <LockIcon />
+            <h2 className="mt-2 text-base font-semibold text-terminal-text">{title}</h2>
+            <p className="mt-1 text-xs text-terminal-muted">{intro}</p>
+            {note && <p className="mt-2 text-xs text-terminal-muted">{note}</p>}
+            {mode === "change" && <PinInput label="Current PIN" value={current} onChange={setCurrent} autoFocus />}
+            <PinInput label={mode === "unlock" ? "PIN" : "New PIN"} value={pin} onChange={setPin} autoFocus={mode !== "change"} />
+            {needsAgain && <PinInput label="New PIN again" value={again} onChange={setAgain} />}
+            {(localError || message) && <p className="mt-2 text-xs text-bb-red" role="alert">{localError || message}</p>}
+            <button type="submit" className="btn-primary mt-4 w-full" disabled={busy || !ready}>
+                {busy ? "Checking..." : mode === "unlock" ? "Unlock" : mode === "set" ? "Save PIN and open" : "Change PIN"}
+            </button>
+            {onCancel && (
+                <button type="button" className="btn-ghost mt-2 w-full" onClick={onCancel} disabled={busy}>
+                    Cancel
+                </button>
+            )}
+        </form>
     );
 }
 
 export default function FinancePage() {
     const { user } = useAuth();
-    const access = useFinanceAccess(user?.id);
+    const [access, setAccess] = useState<FinanceAccess | null>(null);
     const [tab, setTab] = useState<TabId>("overview");
     const [raw, setRaw] = useState<FinanceData | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [unlocked, setUnlocked] = useState(false);
-    const [unlocking, setUnlocking] = useState(false);
+    const [busy, setBusy] = useState(false);
     const [pinError, setPinError] = useState<string | null>(null);
     const [lockNote, setLockNote] = useState<string | null>(null);
+    const [changing, setChanging] = useState(false);
+    const [changeNote, setChangeNote] = useState<string | null>(null);
     // Unlock token: memory only, never localStorage or cookies.
     const tokenRef = useRef<string | null>(null);
+
+    // Fresh check every time the page opens, so a PIN set or reset elsewhere shows up.
+    useEffect(() => {
+        let alive = true;
+        setAccess(null);
+        if (!user?.id) return;
+        fetchFinanceAccess(user.id, true).then((a) => {
+            if (alive) setAccess(a);
+        });
+        return () => {
+            alive = false;
+        };
+    }, [user?.id]);
 
     /** Drop the data and the token, and tell the server to end the unlock. */
     const lock = useCallback((note: string | null = null) => {
@@ -475,6 +525,8 @@ export default function FinancePage() {
         tokenRef.current = null;
         setRaw(null);
         setUnlocked(false);
+        setChanging(false);
+        setChangeNote(null);
         setError(null);
         setLockNote(note);
         if (hadToken) {
@@ -510,31 +562,65 @@ export default function FinancePage() {
         }
     }, [lock]);
 
-    const unlock = useCallback(async (pin: string) => {
-        setUnlocking(true);
+    /** POST a PIN action; on success keep the new token. Returns true if it worked. */
+    const pinCall = useCallback(async (path: string, body: object, withToken = false): Promise<boolean> => {
+        setBusy(true);
         setPinError(null);
         try {
-            const res = await authedFetch("/api/v1/finance/unlock", {
+            const headers: Record<string, string> = { "Content-Type": "application/json" };
+            if (withToken && tokenRef.current) headers["X-Finance-Unlock"] = tokenRef.current;
+            const res = await authedFetch(`/api/v1/finance/${path}`, {
                 method: "POST",
                 cache: "no-store",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ pin }),
+                headers,
+                body: JSON.stringify(body),
             });
-            const body = await res.json().catch(() => null);
-            if (!res.ok || !body?.token) {
-                setPinError(body?.detail || `Could not unlock (${res.status}).`);
-                return;
+            const data = await res.json().catch(() => null);
+            if (res.status === 423) {
+                lock("Your unlock ran out. Enter your PIN again.");
+                return false;
             }
-            tokenRef.current = body.token as string;
+            if (res.status === 409 && path !== "change-pin") {
+                // PIN state changed elsewhere (set / not set): re-read it.
+                if (user?.id) setAccess(await fetchFinanceAccess(user.id, true));
+            }
+            if (!res.ok || !data?.token) {
+                setPinError(data?.detail || `Could not do that (${res.status}).`);
+                return false;
+            }
+            tokenRef.current = data.token as string;
+            return true;
+        } catch (e) {
+            setPinError(e instanceof Error ? e.message : "Could not reach the server. Check your connection.");
+            return false;
+        } finally {
+            setBusy(false);
+        }
+    }, [lock, user?.id]);
+
+    const unlockWith = useCallback(async (pin: string) => {
+        if (await pinCall("unlock", { pin })) {
             setLockNote(null);
             setUnlocked(true);
             await load();
-        } catch (e) {
-            setPinError(e instanceof Error ? e.message : "Could not unlock. Check your connection.");
-        } finally {
-            setUnlocking(false);
         }
-    }, [load]);
+    }, [pinCall, load]);
+
+    const setFirstPin = useCallback(async (pin: string) => {
+        if (await pinCall("set-pin", { pin })) {
+            setAccess((a) => (a ? { ...a, pinState: "set", pinSource: "app" } : a));
+            setLockNote(null);
+            setUnlocked(true);
+            await load();
+        }
+    }, [pinCall, load]);
+
+    const changePinTo = useCallback(async (current: string, pin: string) => {
+        if (await pinCall("change-pin", { current_pin: current, new_pin: pin }, true)) {
+            setChanging(false);
+            setChangeNote("PIN changed. Use the new PIN from now on.");
+        }
+    }, [pinCall]);
 
     // Auto-lock: after IDLE_LOCK_MS without use, and as soon as the page is hidden
     // (another browser tab, another app, phone screen off).
@@ -583,6 +669,8 @@ export default function FinancePage() {
         );
     }
 
+    const canChangePin = access.pinSource !== "render";
+
     return (
         <div className="page-shell">
             <PageHeader
@@ -597,10 +685,15 @@ export default function FinancePage() {
                 }
                 actions={
                     unlocked ? (
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap justify-end gap-2">
                             <button type="button" className="btn-ghost" onClick={() => load(true)} disabled={loading}>
                                 {loading ? "Loading..." : "Refresh"}
                             </button>
+                            {canChangePin && (
+                                <button type="button" className="btn-ghost" onClick={() => { setPinError(null); setChangeNote(null); setChanging(true); }}>
+                                    Change PIN
+                                </button>
+                            )}
                             <button type="button" className="btn-ghost" onClick={() => lock("Locked.")}>
                                 Lock
                             </button>
@@ -609,9 +702,33 @@ export default function FinancePage() {
                 }
             />
 
-            {!unlocked && (
-                <PinLock onSubmit={unlock} busy={unlocking} message={pinError} note={lockNote} pinSet={access.pinSet !== false} />
+            {!unlocked && access.pinState === "unavailable" && (
+                <div className="glass-card mx-auto max-w-md p-5 text-center text-sm text-bb-amber">
+                    {access.pinMessage || "The PIN check isn't available on this server right now, so Finance stays locked."}
+                </div>
             )}
+            {!unlocked && access.pinState === "not_set" && (
+                <div className="flex min-h-[55vh] items-center justify-center px-2">
+                    <PinForm mode="set" onSubmit={({ pin }) => setFirstPin(pin)} busy={busy} message={pinError} note={null} />
+                </div>
+            )}
+            {!unlocked && access.pinState === "set" && (
+                <div className="flex min-h-[55vh] items-center justify-center px-2">
+                    <PinForm mode="unlock" onSubmit={({ pin }) => unlockWith(pin)} busy={busy} message={pinError} note={lockNote} />
+                </div>
+            )}
+
+            {unlocked && changing && (
+                <PinForm
+                    mode="change"
+                    onSubmit={({ pin, current }) => changePinTo(current || "", pin)}
+                    onCancel={() => { setChanging(false); setPinError(null); }}
+                    busy={busy}
+                    message={pinError}
+                    note={null}
+                />
+            )}
+            {unlocked && changeNote && <div className="glass-card border-bb-green/50 p-3 text-xs text-bb-green">{changeNote}</div>}
 
             {unlocked && (
                 <>

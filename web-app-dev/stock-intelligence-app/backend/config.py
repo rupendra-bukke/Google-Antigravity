@@ -83,12 +83,19 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("FINANCE_ALLOWED_EMAILS"),
     )
-    # Hash of the Finance PIN, made with scripts/make_pin_hash.py.
-    # Only the hash goes on Render; the PIN itself is never stored anywhere.
-    # Empty = Finance stays locked for everyone.
+    # Optional override: hash of the Finance PIN, made with
+    # scripts/make_pin_hash.py. When set, it wins over the PIN set in the app,
+    # and changing the PIN in the app is turned off. Never the PIN itself.
     finance_pin_hash: str = Field(
         default="",
         validation_alias=AliasChoices("FINANCE_PIN_HASH"),
+    )
+    # Optional. Normally empty: the PIN is set in the app and its hash kept in
+    # Upstash Redis. Change this to any new word to forget the in-app PIN
+    # (Finance then asks you to set a new one).
+    finance_pin_reset: str = Field(
+        default="",
+        validation_alias=AliasChoices("FINANCE_PIN_RESET"),
     )
 
     @property

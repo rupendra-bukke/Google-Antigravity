@@ -8,13 +8,17 @@ import { authedFetch } from "./authedFetch";
 
 export interface FinanceAccess {
     allowed: boolean;
-    pinSet?: boolean;
+    /** set = ask for the PIN, not_set = show "Set your PIN", unavailable = PIN store down. */
+    pinState?: "set" | "not_set" | "unavailable";
+    pinSource?: "app" | "render";
+    pinMessage?: string;
 }
 
 const cache = new Map<string, Promise<FinanceAccess>>();
 
-function fetchAccess(userId: string): Promise<FinanceAccess> {
-    let p = cache.get(userId);
+/** Cached per login unless fresh is true (the Finance page always asks fresh). */
+export function fetchFinanceAccess(userId: string, fresh = false): Promise<FinanceAccess> {
+    let p = fresh ? undefined : cache.get(userId);
     if (!p) {
         p = authedFetch("/api/v1/finance/access", { cache: "no-store" })
             .then(async (res) => (res.ok ? ((await res.json()) as FinanceAccess) : { allowed: false }))
@@ -34,7 +38,7 @@ export function useFinanceAccess(userId: string | undefined): FinanceAccess | nu
         let alive = true;
         setAccess(null);
         if (!userId) return;
-        fetchAccess(userId).then((a) => {
+        fetchFinanceAccess(userId).then((a) => {
             if (alive) setAccess(a);
         });
         return () => {

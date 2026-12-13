@@ -3,7 +3,8 @@
 Data routes need three things:
 1. a valid Supabase login,
 2. an email listed in FINANCE_ALLOWED_EMAILS (empty list = nobody),
-3. an unlock token from POST /unlock, which checks the Finance PIN.
+3. an unlock token from POST /unlock (or /set-pin the first time), which
+   checks the Finance PIN.
 
 /access only needs a login, so the menu can hide Finance for other accounts.
 """
@@ -12,10 +13,12 @@ from fastapi import APIRouter, Body, Depends, Query, Response
 
 from services.auth_guard import is_finance_owner, require_authenticated_user, require_finance_owner
 from services.finance_lock import (
+    change_pin,
     check_pin_and_issue,
     lock_now,
-    pin_is_set,
+    pin_state,
     require_unlocked,
+    set_first_pin,
     unlock_header,
 )
 from services.finance_sheet import read_finance
@@ -29,7 +32,7 @@ async def finance_access(response: Response, user: dict = Depends(require_authen
     response.headers["Cache-Control"] = "no-store"
     if not is_finance_owner(user):
         return {"allowed": False}
-    return {"allowed": True, "pinSet": pin_is_set()}
+    return {"allowed": True, **(await pin_state())}
 
 
 @router.post("/unlock")
@@ -41,6 +44,30 @@ async def finance_unlock(
     """Check the PIN and return a short-lived unlock token."""
     response.headers["Cache-Control"] = "no-store"
     return await check_pin_and_issue(user, pin)
+
+
+@router.post("/set-pin")
+async def finance_set_pin(
+    response: Response,
+    pin: str = Body(..., embed=True, max_length=32),
+    user: dict = Depends(require_finance_owner),
+):
+    """Save the first PIN (only while none is set). Returns an unlock token."""
+    response.headers["Cache-Control"] = "no-store"
+    return await set_first_pin(user, pin)
+
+
+@router.post("/change-pin")
+async def finance_change_pin(
+    response: Response,
+    current_pin: str = Body(..., max_length=32),
+    new_pin: str = Body(..., max_length=32),
+    user: dict = Depends(require_finance_owner),
+    unlock: str | None = Depends(unlock_header),
+):
+    """Change the PIN. Needs an unlock token and the current PIN."""
+    response.headers["Cache-Control"] = "no-store"
+    return await change_pin(user, unlock, current_pin, new_pin)
 
 
 @router.post("/lock")
