@@ -1,0 +1,3 @@
+# Monthly heartbeat (written by .github/workflows/stock-intelligence-heartbeat.yml).
+# Keeps GitHub from switching off the scheduled jobs. Safe to ignore.
+last_heartbeat_utc=2026-12-13T08:18:53Z
