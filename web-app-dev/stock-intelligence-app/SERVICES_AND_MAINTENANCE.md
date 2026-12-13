@@ -64,7 +64,7 @@ If the diagram does not show, read it as: **you → Vercel (screens) → Render 
 | **Upstash Redis** | Saved snapshots, AI cache, Finance PIN | Free | **Deleted after about 30 days** with no requests (2 warning emails first) | Keepalive job + daily GitHub jobs |
 | **Google Cloud** (service account + Sheets API) | Lets the backend read the finance Sheet | Free | Not paused for being idle | Nothing needed, but keep the key secret |
 | **Gemini API** (Google AI Studio) | Writes the AI analysis text | Free tier | Key keeps working; limits reset daily | Nothing needed |
-| **GitHub Actions** | Timed jobs that wake Render and keep others active | Free | **Timed jobs switched off after 60 days** with no repo activity | Any commit, or turn the job back on by hand |
+| **GitHub Actions** | Timed jobs that wake Render and keep others active | Free | **Timed jobs switched off after 60 days** with no repo activity | Monthly Heartbeat job makes a small commit |
 
 The free-tier rules above come from each provider's own docs, checked on 2026-12-13 (links in section 10). Providers change these rules, so re-check once a year.
 
@@ -160,12 +160,13 @@ The free-tier rules above come from each provider's own docs, checked on 2026-12
   | `stock-intelligence-checkpoint-capture.yml` | Weekdays, market hours | Wakes Render and saves the checkpoint timeline |
   | `stock-intelligence-ai-snapshot.yml` | Weekdays 10:00, 14:30, 15:30 | Saves AI snapshots |
   | `stock-intelligence-career-pulse.yml` | Daily 08:00 | Refreshes Data & AI Pulse |
+  | `stock-intelligence-heartbeat.yml` | 1st of each month ~09:00 | Commits today's date to `.github/heartbeat.txt` on `main`, so the repo never goes 60 days without activity |
   | `stock-intelligence-ci.yml` | On push / pull request | Build and test checks |
 
   GitHub often starts timed jobs late, sometimes by several hours. That is normal on the free plan.
 - **Secrets it reads (names only):** `CHECKPOINT_CRON_PROD_BASE_URL`, `CHECKPOINT_CRON_PROD_SECRET`, `CHECKPOINT_CRON_DEV_BASE_URL`, `CHECKPOINT_CRON_DEV_SECRET` (repo **Settings → Secrets and variables → Actions**). The base URL is the Render root address only, without `/health`.
 - **Dashboard:** https://github.com/rupendra-bukke/Google-Antigravity/actions
-- **Free limits that matter:** in a **public** repo, timed jobs are **switched off automatically after 60 days with no repo activity** (no commits). They do not turn back on by themselves.
+- **Free limits that matter:** in a **public** repo, timed jobs are **switched off automatically after 60 days with no repo activity** (no commits). They do not turn back on by themselves. The **Heartbeat** job (added 2026-12-13) prevents this by making one small commit a month. It uses the built-in GitHub token, so it needs no secret.
 - **To turn one back on:** Actions tab → click the workflow on the left → **Enable workflow**. Then **Run workflow** once to test it.
 - **Memory trick:** **GitHub = the alarm clock.** If the clock's battery dies (60 quiet days), nobody wakes the others.
 
@@ -207,14 +208,15 @@ These need no login, key or upkeep. If one is down, part of the data is just mis
 
 ### Every month (2 minutes)
 
-- [ ] Actions tab: latest **Stock Intelligence Keepalive** run is green, and no workflow says "disabled".
+- [ ] Actions tab: latest **Stock Intelligence Keepalive** and **Stock Intelligence Heartbeat** runs are green, and no workflow says "disabled".
 - [ ] Upstash console: the database `stock-app` is listed and shows recent commands.
 - [ ] Render dashboard: both services are not suspended, and free hours used are well under 750.
 
-### If you will be away for more than 6 weeks
+### If you will be away for a long time
 
-- [ ] Push any small commit (for example, update "Last updated" in this file) so GitHub sees repo activity and keeps the timed jobs on.
+- [ ] Nothing extra is needed while the **Heartbeat** job is green: it commits once a month so GitHub keeps the timed jobs on.
 - [ ] When you come back, run the monthly checks before anything else.
+- [ ] Before you release, note that `main` has one heartbeat commit per month that `dev` does not. A normal dev → main pull request still merges fine.
 
 ### When something looks broken
 
@@ -245,10 +247,10 @@ The cron secret on each Render service must match the matching GitHub secret.
 
 ## 8. Keeping things alive without you (ideas for later, not built yet)
 
-These are recommendations only. Nothing in this section has been built.
+These are recommendations only. Only idea 2 has been built so far.
 
 1. **Alert on failure, loudly.** Add a step to the Keepalive workflow that opens a GitHub issue when a run fails. An issue sends an email and stays open until fixed, so a red run cannot go unnoticed for months again.
-2. **Stop GitHub's 60-day switch-off.** Add a small monthly workflow that commits a one-line "heartbeat" file (for example, the date) to the repo. That counts as activity, so the timed jobs stay on. Trade-off: one extra commit a month in the history.
+2. **Stop GitHub's 60-day switch-off.** *Built on 2026-12-13:* `stock-intelligence-heartbeat.yml` commits the date to `.github/heartbeat.txt` on the 1st of each month. Trade-off: one extra commit a month in the history.
 3. **A second alarm clock outside GitHub.** A free outside scheduler (for example, cron-job.org) can call `/health/keepalive` twice a week with the `X-Checkpoint-Cron-Secret` header. If GitHub ever switches off the jobs, Supabase and Upstash still get their visits. Keep it to a few calls a week so it does not use up Render's free hours.
 4. **Check more things in the keepalive.** Extend `/health/keepalive` to also read one cell from the finance Sheet (catches a disabled service account key early). A Gemini check is possible but uses daily quota, so it should stay optional.
 5. **Do not keep Render awake all day.** A pinger every 14 minutes on both services would use about 1,488 hours a month and get every free service suspended. Waking only at market times, as today, is the right pattern.
@@ -266,7 +268,7 @@ These are recommendations only. Nothing in this section has been built.
 | Upstash | **U = Use it or lose it** | Deleted after ~30 quiet days |
 | Google service account | **G = Guest pass** | Read-only; disabled if leaked |
 | Gemini | **Ghost-writer** | Daily limits reset ~13:30 IST |
-| GitHub Actions | **Alarm clock** | Switched off after 60 quiet days |
+| GitHub Actions | **Alarm clock** | Switched off after 60 quiet days; the monthly Heartbeat keeps it wound |
 
 ---
 

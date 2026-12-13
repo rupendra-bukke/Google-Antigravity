@@ -1,0 +1,57 @@
+name: Stock Intelligence Heartbeat
+
+# Why this exists:
+# GitHub switches off scheduled workflows in a public repo after 60 days with
+# no repository activity. If that happens, the keepalive job stops and the
+# free Supabase and Upstash services get paused or deleted.
+# This job commits today's date to .github/heartbeat.txt once a month, so the
+# repo never goes 60 days without activity. The file holds only a date.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 03:30 UTC (~09:00 IST) on the 1st of every month
+    - cron: "30 3 1 * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stock-intelligence-heartbeat
+  cancel-in-progress: false
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+
+      - name: Write today's date
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "# Monthly heartbeat (written by .github/workflows/stock-intelligence-heartbeat.yml)."
+            echo "# Keeps GitHub from switching off the scheduled jobs. Safe to ignore."
+            echo "last_heartbeat_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > .github/heartbeat.txt
+
+      - name: Commit and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/heartbeat.txt
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
+            exit 0
+          fi
+          git commit -m "chore: monthly heartbeat [skip ci]"
+          git push origin "HEAD:${{ github.event.repository.default_branch }}"

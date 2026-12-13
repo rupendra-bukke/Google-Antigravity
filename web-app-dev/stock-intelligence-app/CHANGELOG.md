@@ -20,6 +20,7 @@ Version format:
 - Finance page lock: the **Finance** menu item shows only for accounts in `FINANCE_ALLOWED_EMAILS`, and the page opens locked until you enter your PIN. You set the PIN in the app the first time and can change it later; only a hash is kept, in Upstash Redis (optional `FINANCE_PIN_HASH` override, `FINANCE_PIN_RESET` for a forgotten PIN). The server checks the PIN (5 wrong tries then a 15-minute wait) and won't send data without a fresh unlock. Auto-locks after 5 minutes without use, when you switch tab or app, and when you leave the page. New routes `/api/v1/finance/access`, `/set-pin`, `/unlock`, `/change-pin`, `/lock`. Dev only for now.
 
 - `SERVICES_AND_MAINTENANCE.md`: one plain guide to every online service (what, why, setting names, dashboards, free-tier rules, maintenance checklist, memory tricks, ideas to automate upkeep), with an architecture diagram. `KEEP_SERVICES_RUNNING.md`, `README.md` and `DOCS_INDEX.md` updated to match (Upstash ~30-day deletion rule, Supabase 1-year restore window, red keepalive = act now). Docs only.
+- Monthly **Heartbeat** workflow (`.github/workflows/stock-intelligence-heartbeat.yml`): commits the date to `.github/heartbeat.txt` on `main` on the 1st of each month, so GitHub never switches off the scheduled jobs after 60 quiet days. No app code change.
 - Removed email addresses from `README.md`, `AUTH_SETUP.md` and `KEEP_SERVICES_RUNNING.md` (public repo). Docs only.
 
 ### Changed
