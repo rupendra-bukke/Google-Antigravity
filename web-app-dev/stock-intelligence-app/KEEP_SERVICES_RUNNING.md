@@ -104,7 +104,7 @@ Do this in order:
 3. In the new project, **Project Settings → API**, copy:
    - Project URL (`https://YOUR_PROJECT_REF.supabase.co`)
    - Publishable key, or the anon key
-4. **Authentication → Users**: create your login again (for example `rupendra.test@gmail.com`) if this is a new project. The old user does not come back automatically.
+4. **Authentication → Users**: create your login again if this is a new project. The old user does not come back automatically.
 5. **Authentication → URL Configuration**:
    - Site URL: `https://trade-craft-rb.vercel.app`
    - Redirect URLs:
