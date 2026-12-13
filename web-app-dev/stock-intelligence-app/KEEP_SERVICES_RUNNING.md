@@ -18,7 +18,7 @@ Full explanation of every service (what it is, why we use it, setting names, fre
 | **Render** (API) | Dashboard data, AI, checkpoints, watchlist | Free services **sleep after about 15 minutes** with no traffic. The service is not deleted. The first open can take about a minute while it wakes up. |
 | **Supabase** (login) | Sign-in. The red “Cannot reach Supabase” box is this, not a wrong password. | Free projects **pause after about 7 days** of low activity. Supabase's docs now say a paused project can be restored for up to 1 year, but login is down until you restore it. |
 | **Upstash Redis** | Saved checkpoints, cached AI snapshots, Data & AI Pulse | Free databases with no requests get a warning email at about 15 days and are **deleted at about 30 days**. This happened on 2026-12-13 because the keepalive job had been failing for months. The keepalive job touches Redis Mon/Wed/Fri so this does not happen while the job is green. |
-| **GitHub Actions** | All of the automatic wakes above | GitHub **turns off scheduled workflows after about 60 days** with no activity on the repository. After that, nothing wakes Render or Supabase until you turn the workflows back on. On 2026-12-13, **Checkpoint Capture** was found switched off this way. |
+| **GitHub Actions** | All of the automatic wakes above | GitHub **turns off scheduled workflows after about 60 days** with no activity on the repository. After that, nothing wakes Render or Supabase until you turn the workflows back on. On 2026-12-13, **Checkpoint Capture** was found switched off this way. Since 2026-12-13 the monthly **Heartbeat** job commits once a month to prevent this. |
 
 Production URLs:
 
@@ -46,6 +46,7 @@ These workflows live in `.github/workflows/`. Times below are **IST**.
 | `stock-intelligence-ai-snapshot.yml` | Weekdays 10:00, 14:30, and 15:30 IST | Wakes Render and stores the AI snapshots |
 | `stock-intelligence-career-pulse.yml` | Every day 08:00 IST | Wakes Render and refreshes Data & AI Pulse |
 | `stock-intelligence-keepalive.yml` | **Monday, Wednesday, Friday at 09:45 IST** | Wakes **prod and dev** Render, calls Supabase Auth, and writes a small key in Upstash |
+| `stock-intelligence-heartbeat.yml` | 1st of each month, about 09:00 IST | Commits the date to `.github/heartbeat.txt` so GitHub never switches off the jobs above |
 
 The keepalive call is `GET /health/keepalive` with the cron secret. It reuses the GitHub secrets already used by checkpoints:
 
