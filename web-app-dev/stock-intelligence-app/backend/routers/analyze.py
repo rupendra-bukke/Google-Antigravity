@@ -39,6 +39,7 @@ from services.ai_decision import (
     cache_get,
     cache_set,
     get_ai_decision,
+    eod_fallback_due_for_retry,
     get_eod_analysis,
 )
 from services.stock_focus import get_stock_focus_outlook
@@ -413,7 +414,8 @@ async def list_gemini_models():
         return {"error": "GEMINI_API_KEY not set on Render"}
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.get(
-            f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": api_key},
         )
         if resp.status_code != 200:
             return {"error": f"HTTP {resp.status_code}", "body": resp.text[:500]}
@@ -437,7 +439,7 @@ async def gemini_test():
         raise HTTPException(status_code=404, detail="Not found")
     import httpx
     from config import settings
-    from services.ai_decision import GEMINI_MODELS, GEMINI_BASE
+    from services.ai_decision import GEMINI_MODELS, GEMINI_BASE, gemini_headers, redact_secrets
     api_key = settings.gemini_api_key
     if not api_key:
         return {"error": "GEMINI_API_KEY not set on Render"}
@@ -448,16 +450,16 @@ async def gemini_test():
     results = {}
     async with httpx.AsyncClient(timeout=20) as client:
         for model in GEMINI_MODELS:
-            url = GEMINI_BASE.format(model=model) + f"?key={api_key}"
+            url = GEMINI_BASE.format(model=model)
             try:
-                resp = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
+                resp = await client.post(url, json=payload, headers=gemini_headers(api_key))
                 raw = resp.json()
                 text = raw.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "N/A")
                 results[model] = {"status": resp.status_code, "raw_text": text}
                 if resp.status_code == 200:
                     break  # Found working model — stop
             except Exception as e:
-                results[model] = {"error": str(e)}
+                results[model] = {"error": redact_secrets(e)}
     return {"results": results, "models_tried": GEMINI_MODELS}
 
 
@@ -1029,6 +1031,7 @@ async def ensure_latest_eod_snapshot_cache(now: datetime | None = None) -> dict:
     summary = {
         "date": target_date_str,
         "existing_symbols": [],
+        "retried_symbols": [],
         "saved_symbols": [],
         "fallback_symbols": [],
     }
@@ -1037,8 +1040,11 @@ async def ensure_latest_eod_snapshot_cache(now: datetime | None = None) -> dict:
         cache_key = f"{EOD_CACHE_KEY_PREFIX}{target_date_str}:{hashlib.md5(sym.encode()).hexdigest()}"
         existing_payload = _load_json_cache(cache_key)
         if existing_payload is not None:
-            summary["existing_symbols"].append(sym)
-            continue
+            # A full summary is final. A basic fallback is redone once its cooldown passes.
+            if not eod_fallback_due_for_retry(existing_payload):
+                summary["existing_symbols"].append(sym)
+                continue
+            summary["retried_symbols"].append(sym)
 
         payload = await get_eod_analysis(sym, target_close_now)
         payload.setdefault("analysis_type", "EOD")
@@ -1273,6 +1279,10 @@ async def ai_decision_endpoint(symbol: str = Query(default=None)):
                 repaired["symbol"] = sym
                 repaired["next_refresh_at_ist"] = next_open.isoformat()
                 repaired["eod_cache_only"] = True
+                # Keep the retry counters so a display refresh doesn't reset the quota guard.
+                for retry_field in ("fallback_attempts", "retryable", "retry_after_utc"):
+                    if retry_field in fallback_eod:
+                        repaired[retry_field] = fallback_eod[retry_field]
 
                 try:
                     import hashlib

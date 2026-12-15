@@ -435,10 +435,74 @@ def _build_market_data_block(frames: dict, symbol: str, now: datetime) -> tuple:
     return "\n".join(lines), has_live_price
 
 
+# Busy / rate-limit handling for Gemini.
+# 503 (model overloaded), 500, 504 and network timeouts are usually short spikes,
+# so we wait and try again a couple of times. 429 is retried only when Google
+# says it is a per-minute limit (it gives a retryDelay); a daily quota 429 is not
+# retried because waiting a few seconds will not help.
+GEMINI_RETRY_STATUS = {429, 500, 503, 504}
+GEMINI_MAX_ATTEMPTS = 3                 # first try + 2 retries
+GEMINI_BACKOFF_SECONDS = (3.0, 8.0)     # wait before retry 1, retry 2
+GEMINI_MAX_429_WAIT_SECONDS = 20.0      # never sleep longer than this for a 429
+GEMINI_MAX_TOTAL_WAIT_SECONDS = 22.0    # total sleep budget per call (startup waits on this)
+
+_KEY_IN_URL_RE = re.compile(r"([?&](?:key|api_key)=)[^&\s'\"]+", re.IGNORECASE)
+_GOOGLE_KEY_RE = re.compile(r"AIza[0-9A-Za-z_\-]{20,}")
+
+
+def redact_secrets(text: object) -> str:
+    """Remove API keys from text before it is logged, cached or returned."""
+    out = str(text)
+    out = _KEY_IN_URL_RE.sub(r"\1[redacted]", out)
+    out = _GOOGLE_KEY_RE.sub("[redacted]", out)
+    try:
+        from config import settings
+
+        key = settings.gemini_api_key or ""
+        if len(key) >= 8:
+            out = out.replace(key, "[redacted]")
+    except Exception:
+        pass
+    return out
+
+
+def gemini_headers(api_key: str) -> dict:
+    """Send the key in a header, never in the URL, so it can't leak via error text."""
+    return {"Content-Type": "application/json", "x-goog-api-key": api_key}
+
+
+def _gemini_retry_delay(resp: httpx.Response, attempt: int) -> float | None:
+    """How long to wait before retrying this response, or None if we should not retry."""
+    import random
+
+    status = resp.status_code
+    if status not in GEMINI_RETRY_STATUS:
+        return None
+    if status == 429:
+        body = resp.text or ""
+        if "PerDay" in body or "per day" in body.lower():
+            return None  # daily quota used up: retrying now only burns time
+        delay = None
+        match = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', body)
+        if match:
+            delay = float(match.group(1))
+        elif resp.headers.get("retry-after", "").strip().isdigit():
+            delay = float(resp.headers["retry-after"].strip())
+        if delay is None:
+            delay = GEMINI_BACKOFF_SECONDS[min(attempt, len(GEMINI_BACKOFF_SECONDS) - 1)]
+        if delay > GEMINI_MAX_429_WAIT_SECONDS:
+            return None
+        return delay + random.uniform(0, 1.5)
+    base = GEMINI_BACKOFF_SECONDS[min(attempt, len(GEMINI_BACKOFF_SECONDS) - 1)]
+    return base + random.uniform(0, base * 0.5)
+
+
 async def _call_gemini(prompt: str, api_key: str) -> str:
     """Call Gemini via REST API, trying each model in GEMINI_MODELS until one succeeds.
     - 404: try next model (model not available)
-    - 429: stop immediately (quota/rate-limit â€” retrying wastes quota)
+    - 503/500/504/timeouts: wait and retry the same model (busy spike)
+    - 429: retry only for a short per-minute limit; daily quota stops immediately
+    The API key goes in the x-goog-api-key header, so it never appears in URLs or logs.
     """
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
@@ -448,29 +512,56 @@ async def _call_gemini(prompt: str, api_key: str) -> str:
             "response_mime_type": "application/json",  # Forces pure JSON output, no markdown fences
         },
     }
+    headers = gemini_headers(api_key)
     last_error: Exception | None = None
+    waited = 0.0
     async with httpx.AsyncClient(timeout=45) as client:
         for model in GEMINI_MODELS:
-            url = GEMINI_BASE.format(model=model) + f"?key={api_key}"
-            try:
-                resp = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
-                if resp.status_code == 429:
-                    # Rate limit â€” don't retry other models, raise directly
-                    logger.warning("Gemini rate limit (429) hit on model %s", model)
-                    resp.raise_for_status()
+            url = GEMINI_BASE.format(model=model)
+            for attempt in range(GEMINI_MAX_ATTEMPTS):
+                try:
+                    resp = await client.post(url, json=payload, headers=headers)
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    delay = GEMINI_BACKOFF_SECONDS[min(attempt, len(GEMINI_BACKOFF_SECONDS) - 1)]
+                    if attempt + 1 >= GEMINI_MAX_ATTEMPTS or waited + delay > GEMINI_MAX_TOTAL_WAIT_SECONDS:
+                        raise
+                    logger.warning(
+                        "Gemini network error on %s (attempt %d/%d): %s - retrying in %.0fs",
+                        model, attempt + 1, GEMINI_MAX_ATTEMPTS, redact_secrets(type(exc).__name__), delay,
+                    )
+                    await asyncio.sleep(delay)
+                    waited += delay
+                    continue
+
                 if resp.status_code == 404:
                     logger.warning("Model %s returned 404, trying next...", model)
                     last_error = httpx.HTTPStatusError(f"{model} 404", request=resp.request, response=resp)
+                    break  # next model
+
+                if resp.status_code in GEMINI_RETRY_STATUS:
+                    delay = _gemini_retry_delay(resp, attempt)
+                    if (
+                        delay is None
+                        or attempt + 1 >= GEMINI_MAX_ATTEMPTS
+                        or waited + delay > GEMINI_MAX_TOTAL_WAIT_SECONDS
+                    ):
+                        logger.warning(
+                            "Gemini %s on model %s, giving up after %d attempt(s)",
+                            resp.status_code, model, attempt + 1,
+                        )
+                        resp.raise_for_status()
+                    logger.warning(
+                        "Gemini busy (%s) on model %s (attempt %d/%d) - retrying in %.0fs",
+                        resp.status_code, model, attempt + 1, GEMINI_MAX_ATTEMPTS, delay,
+                    )
+                    await asyncio.sleep(delay)
+                    waited += delay
                     continue
+
                 resp.raise_for_status()
                 data = resp.json()
-                logger.info("Gemini call succeeded with model: %s", model)
+                logger.info("Gemini call succeeded with model: %s (attempt %d)", model, attempt + 1)
                 return data["candidates"][0]["content"]["parts"][0]["text"]
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code == 404:
-                    last_error = e
-                    continue
-                raise  # 429 and other errors propagate immediately
     raise last_error or RuntimeError("All Gemini models returned 404")
 
 
@@ -620,7 +711,7 @@ async def get_ai_decision(
                      raw_snippet, extracted, e)
         return _fallback(f"JSON parse failed. Extracted: {extracted[:200]}")
     except httpx.HTTPStatusError as e:
-        body = e.response.text[:300]
+        body = redact_secrets(e.response.text[:300])
         logger.error("Gemini HTTP error %s: %s", e.response.status_code, body)
         if e.response.status_code == 429:
             return _fallback(
@@ -629,12 +720,62 @@ async def get_ai_decision(
             )
         return _fallback(f"Gemini API error {e.response.status_code}: {body}")
     except Exception as e:
-        logger.error("AI decision error: %s", e)
-        return _fallback(str(e))
+        logger.error("AI decision error: %s", redact_secrets(e))
+        return _fallback(redact_secrets(e))
 # â”€â”€ EOD Next-Day Outlook â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 EOD_CACHE_KEY_PREFIX = "ai_eod:"
 EOD_CACHE_TTL = 604800  # 7 days (survives weekends + holiday gaps)
+
+# A saved EOD fallback (basic, rule-based summary) is not final: a later wake
+# redoes it with Gemini. Cooldown + attempt cap keep the free-tier quota safe
+# (prod and dev share one Redis, so they also share these counters).
+EOD_FALLBACK_RETRY_COOLDOWN_SECONDS = 20 * 60
+EOD_FALLBACK_MAX_ATTEMPTS = 4
+
+
+def eod_fallback_due_for_retry(payload: dict | None, real_now: datetime | None = None) -> bool:
+    """True when a cached EOD payload is a basic fallback that should be redone now."""
+    if not isinstance(payload, dict):
+        return False
+    if str(payload.get("analysis_status", "")).lower() != "fallback":
+        return False
+    if payload.get("retryable") is False:
+        return False
+    try:
+        attempts = int(payload.get("fallback_attempts", 0) or 0)
+    except (TypeError, ValueError):
+        attempts = 0
+    if attempts >= EOD_FALLBACK_MAX_ATTEMPTS:
+        return False
+    retry_after = payload.get("retry_after_utc")
+    if retry_after:
+        try:
+            due_at = datetime.fromisoformat(str(retry_after))
+            if due_at.tzinfo is None:
+                due_at = due_at.replace(tzinfo=timezone.utc)
+            if (real_now or datetime.now(timezone.utc)) < due_at:
+                return False
+        except ValueError:
+            pass
+    return True
+
+
+def _mark_eod_fallback(payload: dict, attempts: int, retryable: bool = True) -> dict:
+    """Tag a fallback payload so later wakes know whether and when to redo it."""
+    real_now = datetime.now(timezone.utc)
+    payload["fallback_attempts"] = attempts
+    payload["retryable"] = bool(retryable and attempts < EOD_FALLBACK_MAX_ATTEMPTS)
+    payload["retry_after_utc"] = (
+        real_now + timedelta(seconds=EOD_FALLBACK_RETRY_COOLDOWN_SECONDS)
+    ).isoformat()
+    return payload
+
+
+def _save_eod_fallback(cache_key: str, payload: dict, attempts: int, retryable: bool = True) -> dict:
+    _mark_eod_fallback(payload, attempts, retryable=retryable)
+    cache_set(cache_key, json.dumps(payload), EOD_CACHE_TTL)
+    return payload
 
 EOD_NEXT_DAY_PROMPT = """You are an expert intraday trader specializing in smart money concepts for Indian markets (NSE Nifty 50).
 
@@ -1279,7 +1420,7 @@ async def get_expiry_zero_hero_ai(
             news_ctx=news_ctx,
         )
     except Exception as e:
-        logger.error("Expiry zero-to-hero AI error: %s", e)
+        logger.error("Expiry zero-to-hero AI error: %s", redact_secrets(e))
         return _zero_hero_fallback(
             frames=frames,
             index_abbr=index_abbr,
@@ -1289,7 +1430,7 @@ async def get_expiry_zero_hero_ai(
             strike_step=strike_step,
             spot_price=spot_price,
             now=now,
-            reason=str(e),
+            reason=redact_secrets(e),
         )
 
 def _classify_eod_session(net_pct: float, close_pct: float) -> tuple[str, str, str, str]:
@@ -1467,13 +1608,22 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
     date_str = ist_now.strftime("%Y-%m-%d")
     cache_key = f"{EOD_CACHE_KEY_PREFIX}{date_str}:{hashlib.md5(symbol.encode()).hexdigest()}"
 
-    # Check cache first
+    # Check cache first. A saved basic fallback is redone once its cooldown passes.
+    attempts = 1
     cached = cache_get(cache_key)
     if cached:
         try:
-            return json.loads(cached)
+            cached_payload = json.loads(cached)
         except Exception:
-            pass
+            cached_payload = None
+        if isinstance(cached_payload, dict):
+            if not eod_fallback_due_for_retry(cached_payload):
+                return cached_payload
+            try:
+                attempts = int(cached_payload.get("fallback_attempts", 0) or 0) + 1
+            except (TypeError, ValueError):
+                attempts = 1
+            logger.warning("EOD %s: redoing saved basic summary with Gemini (attempt %d)", symbol, attempts)
 
     if not settings.gemini_api_key:
         fallback_payload = await _build_rule_based_eod_fallback(
@@ -1482,7 +1632,7 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
             reason="GEMINI_API_KEY not configured on Render.",
             news_ctx=news_ctx,
         )
-        cache_set(cache_key, json.dumps(fallback_payload), EOD_CACHE_TTL)
+        _save_eod_fallback(cache_key, fallback_payload, attempts, retryable=False)
         return fallback_payload
 
     # Fetch recent market data - get 5 days of 5m data for full day view
@@ -1497,7 +1647,7 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
                 reason="No market data available for EOD analysis.",
                 news_ctx=news_ctx,
             )
-            cache_set(cache_key, json.dumps(fallback_payload), EOD_CACHE_TTL)
+            _save_eod_fallback(cache_key, fallback_payload, attempts)
             return fallback_payload
 
         # Convert to IST
@@ -1514,7 +1664,7 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
                 reason="Could not isolate last trading day data.",
                 news_ctx=news_ctx,
             )
-            cache_set(cache_key, json.dumps(fallback_payload), EOD_CACHE_TTL)
+            _save_eod_fallback(cache_key, fallback_payload, attempts)
             return fallback_payload
 
         # Build market data block
@@ -1617,10 +1767,10 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
             reason="Temporary AI formatting issue. Using rule-based fallback.",
             news_ctx=news_ctx,
         )
-        cache_set(cache_key, json.dumps(fallback_payload), EOD_CACHE_TTL)
+        _save_eod_fallback(cache_key, fallback_payload, attempts)
         return fallback_payload
     except httpx.HTTPStatusError as e:
-        body = e.response.text[:300]
+        body = redact_secrets(e.response.text[:300])
         logger.error("EOD Gemini HTTP error %s: %s", e.response.status_code, body)
         fallback_payload = await _build_rule_based_eod_fallback(
             symbol=symbol,
@@ -1628,17 +1778,17 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
             reason=f"Gemini API error {e.response.status_code}",
             news_ctx=news_ctx,
         )
-        cache_set(cache_key, json.dumps(fallback_payload), EOD_CACHE_TTL)
+        _save_eod_fallback(cache_key, fallback_payload, attempts)
         return fallback_payload
     except Exception as e:
-        logger.error("EOD analysis error: %s", e)
+        logger.error("EOD analysis error: %s", redact_secrets(e))
         fallback_payload = await _build_rule_based_eod_fallback(
             symbol=symbol,
             now=now,
-            reason=str(e),
+            reason=redact_secrets(e),
             news_ctx=news_ctx,
         )
-        cache_set(cache_key, json.dumps(fallback_payload), EOD_CACHE_TTL)
+        _save_eod_fallback(cache_key, fallback_payload, attempts)
         return fallback_payload
 
 

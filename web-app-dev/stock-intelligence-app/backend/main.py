@@ -179,6 +179,7 @@ async def _run_startup_eod_backfill():
         print(
             f"[EOD-BOOTSTRAP] date={summary.get('date')} "
             f"existing={len(summary.get('existing_symbols', []))} "
+            f"retried={len(summary.get('retried_symbols', []))} "
             f"saved={len(summary.get('saved_symbols', []))} "
             f"fallback={len(summary.get('fallback_symbols', []))}"
         )

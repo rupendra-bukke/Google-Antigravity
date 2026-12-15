@@ -24,6 +24,13 @@ Version format:
 - Removed email addresses from `README.md`, `AUTH_SETUP.md` and `KEEP_SERVICES_RUNNING.md` (public repo). Docs only.
 
 ### Changed
+- Gemini calls wait and retry when Gemini is busy: 503/500/504 and timeouts get up to 2 retries (about 3s, then 8s); a per-minute 429 waits the delay Google asks for (up to 20s); a daily-quota 429 is not retried. Total wait per call is capped at about 22s, because startup waits on the EOD backfill.
+- A saved basic (rule-based fallback) EOD summary is no longer final. It is tagged with `fallback_attempts`, `retryable` and `retry_after_utc`, and a later wake redoes it with Gemini after 20 minutes, up to 4 tries per index per day. Startup log now shows `retried=`.
+
+### Security
+- The Gemini API key is sent in the `x-goog-api-key` header instead of the URL, so it no longer shows in error messages, logs or saved fallback text. Error text that is logged, cached or returned is also passed through `redact_secrets()`.
+
+### Changed
 - Dev preview `v2026.11.09-05`: dashboard price card shows the session move as an area chart, recent candles, RSI, band position, and the day range. Not on production yet.
 - Dev preview `v2026.11.09-04`: quieter trading-desk colors (slate panels, blue actions, market green and red). Not on production yet.
 

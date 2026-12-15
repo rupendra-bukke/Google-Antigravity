@@ -19,6 +19,7 @@ import pytz
 from config import settings
 from services.ai_decision import (
     _call_gemini,
+    redact_secrets,
     _clean_news_text,
     _extract_json,
     _fetch_single_news_feed,
@@ -364,14 +365,15 @@ async def generate_career_pulse(
         return {"status": "saved", "date": date_str, "analysis_status": payload["analysis_status"]}
 
     except Exception as exc:
-        logger.warning("Career pulse Gemini failed: %s", exc)
+        safe_error = redact_secrets(exc)
+        logger.warning("Career pulse Gemini failed: %s", safe_error)
         payload = _build_fallback_payload(
             date_str,
             news_ctx,
-            f"AI digest unavailable ({exc}). Showing RSS headlines only.",
+            f"AI digest unavailable ({safe_error}). Showing RSS headlines only.",
         )
         cache_set(_pulse_cache_key(date_str), json.dumps(payload), CAREER_PULSE_CACHE_TTL_SECONDS)
-        return {"status": "fallback", "date": date_str, "analysis_status": "fallback", "error": str(exc)}
+        return {"status": "fallback", "date": date_str, "analysis_status": "fallback", "error": safe_error}
 
 
 async def get_career_pulse_snapshot(now: datetime | None = None) -> dict:
