@@ -83,6 +83,13 @@ async def _run_scheduled_ai_snapshot(snapshot_id: str):
         print(f"[AI-SNAPSHOT] skipped {snapshot_id} | non-trading day {today_ist}")
         return
 
+    from routers.analyze import ai_snapshot_window_status
+
+    window = ai_snapshot_window_status(snapshot_id, datetime.now(IST))
+    if window != "open":
+        print(f"[AI-SNAPSHOT] skipped {snapshot_id} | {window}")
+        return
+
     summary = await run_ai_snapshot_for_all_symbols(snapshot_id)
     print(
         f"[AI-SNAPSHOT] scheduler {snapshot_id} | "
@@ -129,8 +136,8 @@ async def _trigger_eod_analysis():
     try:
         summary = await run_eod_ai_for_all_symbols()
         print(
-            f"[EOD] ok | saved={summary.get('saved_symbols')} "
-            f"fallback={summary.get('fallback_symbols')}"
+            f"[EOD] ok | date={summary.get('date')} saved={summary.get('saved_symbols')} "
+            f"existing={summary.get('existing_symbols')} fallback={summary.get('fallback_symbols')}"
         )
     except Exception as exc:
         print(f"[EOD] failed: {exc}")
@@ -138,7 +145,7 @@ async def _trigger_eod_analysis():
 
 scheduler.add_job(
     _trigger_eod_analysis,
-    CronTrigger(day_of_week="mon-fri", hour=15, minute=30),
+    CronTrigger(day_of_week="mon-fri", hour=15, minute=35),
     id="eod_analysis",
     replace_existing=True,
 )
@@ -179,6 +186,7 @@ async def _run_startup_eod_backfill():
         print(
             f"[EOD-BOOTSTRAP] date={summary.get('date')} "
             f"existing={len(summary.get('existing_symbols', []))} "
+            f"retried={len(summary.get('retried_symbols', []))} "
             f"saved={len(summary.get('saved_symbols', []))} "
             f"fallback={len(summary.get('fallback_symbols', []))}"
         )
@@ -323,9 +331,23 @@ async def ai_snapshot_cron_generate(
     if snapshot_id not in valid_ids:
         raise HTTPException(status_code=400, detail=f"Invalid snapshot_id. Use one of: {sorted(valid_ids)}")
 
-    today_ist = datetime.now(IST).date()
+    now_ist = datetime.now(IST)
+    today_ist = now_ist.date()
     if not is_nse_trading_day(today_ist):
         return {"status": "skipped", "reason": "non_trading_day", "snapshot_id": snapshot_id}
+
+    # GitHub's scheduler often starts this job hours early or late. Only capture
+    # inside the slot's own window so a "10:00" snapshot really shows ~10:00.
+    from routers.analyze import ai_snapshot_window_status
+
+    window = ai_snapshot_window_status(snapshot_id, now_ist)
+    if window != "open" and not force:
+        return {
+            "status": "skipped",
+            "reason": window,
+            "snapshot_id": snapshot_id,
+            "now_ist": now_ist.strftime("%Y-%m-%d %H:%M"),
+        }
 
     date_str = today_ist.strftime("%Y-%m-%d")
     if not force:
@@ -344,12 +366,12 @@ async def ai_snapshot_cron_eod(
     force: bool = Query(default=False),
     x_checkpoint_cron_secret: str | None = Header(default=None, alias="X-Checkpoint-Cron-Secret"),
 ):
-    """Secure endpoint for GitHub Actions to run EOD AI outlook at market close."""
+    """
+    Secure endpoint for GitHub Actions to save the EOD outlook.
+    It always targets the last closed session (before 15:30 IST that is the
+    previous trading day), so an early or late run can't save a half-day outlook.
+    """
     _require_cron_secret(x_checkpoint_cron_secret)
 
-    today_ist = datetime.now(IST).date()
-    if not is_nse_trading_day(today_ist):
-        return {"status": "skipped", "reason": "non_trading_day"}
-
-    summary = await run_eod_ai_for_all_symbols()
+    summary = await run_eod_ai_for_all_symbols(force=force)
     return {"status": "captured", **summary}

@@ -39,6 +39,7 @@ from services.ai_decision import (
     cache_get,
     cache_set,
     get_ai_decision,
+    eod_payload_needs_redo,
     get_eod_analysis,
 )
 from services.stock_focus import get_stock_focus_outlook
@@ -413,7 +414,8 @@ async def list_gemini_models():
         return {"error": "GEMINI_API_KEY not set on Render"}
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.get(
-            f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": api_key},
         )
         if resp.status_code != 200:
             return {"error": f"HTTP {resp.status_code}", "body": resp.text[:500]}
@@ -437,7 +439,7 @@ async def gemini_test():
         raise HTTPException(status_code=404, detail="Not found")
     import httpx
     from config import settings
-    from services.ai_decision import GEMINI_MODELS, GEMINI_BASE
+    from services.ai_decision import GEMINI_MODELS, GEMINI_BASE, gemini_headers, redact_secrets
     api_key = settings.gemini_api_key
     if not api_key:
         return {"error": "GEMINI_API_KEY not set on Render"}
@@ -448,16 +450,16 @@ async def gemini_test():
     results = {}
     async with httpx.AsyncClient(timeout=20) as client:
         for model in GEMINI_MODELS:
-            url = GEMINI_BASE.format(model=model) + f"?key={api_key}"
+            url = GEMINI_BASE.format(model=model)
             try:
-                resp = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
+                resp = await client.post(url, json=payload, headers=gemini_headers(api_key))
                 raw = resp.json()
                 text = raw.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "N/A")
                 results[model] = {"status": resp.status_code, "raw_text": text}
                 if resp.status_code == 200:
                     break  # Found working model — stop
             except Exception as e:
-                results[model] = {"error": str(e)}
+                results[model] = {"error": redact_secrets(e)}
     return {"results": results, "models_tried": GEMINI_MODELS}
 
 
@@ -659,6 +661,28 @@ AI_SNAPSHOT_CACHE_PREFIX = "ai_decision_snapshot:"
 AI_SNAPSHOT_CACHE_TTL_SECONDS = 172800
 AI_PENDING_RETRY_SECONDS = 120
 EOD_PENDING_RETRY_SECONDS = 300
+
+
+def ai_snapshot_window_status(snapshot_id: str, now_ist: datetime) -> str:
+    """
+    Whether a scheduled intraday snapshot may be captured now.
+    "open": between its slot time and the next slot (or 15:30 for the last one).
+    "too_early" / "window_passed": GitHub's scheduler fired at the wrong time, so a
+    capture would label a different moment of the session as this slot.
+    """
+    idx = next((i for i, slot in enumerate(AI_SNAPSHOT_WINDOWS) if slot["id"] == snapshot_id), -1)
+    if idx == -1:
+        return "invalid"
+    if not market_is_nse_trading_day(now_ist.date()):
+        return "non_trading_day"
+    hhmm = now_ist.hour * 100 + now_ist.minute
+    start = AI_SNAPSHOT_WINDOWS[idx]["hhmm"]
+    end = AI_SNAPSHOT_WINDOWS[idx + 1]["hhmm"] if idx + 1 < len(AI_SNAPSHOT_WINDOWS) else 1530
+    if hhmm < start:
+        return "too_early"
+    if hhmm >= end:
+        return "window_passed"
+    return "open"
 
 
 def _ai_snapshot_cache_key(symbol: str, date_str: str, snapshot_id: str) -> str:
@@ -984,38 +1008,16 @@ async def run_ai_snapshot_for_all_symbols(snapshot_id: str, now: datetime | None
     return summary
 
 
-async def run_eod_ai_for_all_symbols(now: datetime | None = None) -> dict:
-    import hashlib
-
-    current_now = now or datetime.now(timezone.utc)
-    ist_now = current_now.astimezone(IST)
-    date_str = ist_now.strftime("%Y-%m-%d")
-    next_open = _next_nse_market_open_ist(ist_now).isoformat()
-    summary = {
-        "date": date_str,
-        "saved_symbols": [],
-        "fallback_symbols": [],
-    }
-
-    for sym in AI_DECISION_SYMBOLS:
-        payload = await get_eod_analysis(sym, current_now)
-        payload.setdefault("analysis_type", "EOD")
-        payload.setdefault("session_date", date_str)
-        payload["symbol"] = sym
-        payload["next_refresh_at_ist"] = next_open
-
-        cache_key = f"{EOD_CACHE_KEY_PREFIX}{date_str}:{hashlib.md5(sym.encode()).hexdigest()}"
-        cache_set(cache_key, json.dumps(payload), EOD_CACHE_TTL)
-
-        if payload.get("analysis_status") == "fallback":
-            summary["fallback_symbols"].append(sym)
-        else:
-            summary["saved_symbols"].append(sym)
-
-    return summary
+async def run_eod_ai_for_all_symbols(now: datetime | None = None, force: bool = False) -> dict:
+    """
+    Save the end-of-day outlook for the last closed session.
+    Before 15:30 IST on a trading day this is the previous session, so a job that
+    starts early never saves "today" from a half-finished day.
+    """
+    return await ensure_latest_eod_snapshot_cache(now, force=force)
 
 
-async def ensure_latest_eod_snapshot_cache(now: datetime | None = None) -> dict:
+async def ensure_latest_eod_snapshot_cache(now: datetime | None = None, force: bool = False) -> dict:
     """Backfill latest display-date EOD snapshot if scheduler run was missed."""
     import hashlib
 
@@ -1029,6 +1031,7 @@ async def ensure_latest_eod_snapshot_cache(now: datetime | None = None) -> dict:
     summary = {
         "date": target_date_str,
         "existing_symbols": [],
+        "retried_symbols": [],
         "saved_symbols": [],
         "fallback_symbols": [],
     }
@@ -1036,11 +1039,17 @@ async def ensure_latest_eod_snapshot_cache(now: datetime | None = None) -> dict:
     for sym in AI_DECISION_SYMBOLS:
         cache_key = f"{EOD_CACHE_KEY_PREFIX}{target_date_str}:{hashlib.md5(sym.encode()).hexdigest()}"
         existing_payload = _load_json_cache(cache_key)
-        if existing_payload is not None:
-            summary["existing_symbols"].append(sym)
-            continue
+        if existing_payload is not None and not force:
+            # A full summary made after the close is final. One made before the close,
+            # or a basic fallback whose cooldown passed, is redone.
+            if not eod_payload_needs_redo(existing_payload):
+                summary["existing_symbols"].append(sym)
+                continue
+            summary["retried_symbols"].append(sym)
 
-        payload = await get_eod_analysis(sym, target_close_now)
+        if existing_payload is not None and force:
+            summary["retried_symbols"].append(sym)
+        payload = await get_eod_analysis(sym, target_close_now, force=force)
         payload.setdefault("analysis_type", "EOD")
         payload.setdefault("session_date", target_date_str)
         payload["symbol"] = sym
@@ -1071,8 +1080,14 @@ async def ensure_missed_intraday_ai_snapshots(now: datetime | None = None) -> di
     hhmm = ist_now.hour * 100 + ist_now.minute
     summary: dict = {"status": "ok", "date": date_str, "ran": [], "skipped": []}
 
+    summary["window_passed"] = []
     for slot in AI_SNAPSHOT_WINDOWS:
-        if hhmm < slot["hhmm"]:
+        window = ai_snapshot_window_status(slot["id"], ist_now)
+        if window == "too_early":
+            continue
+        if window == "window_passed":
+            # A 10:00 snapshot taken at 20:00 would show evening data as the morning view.
+            summary["window_passed"].append(slot["id"])
             continue
 
         probe_sym = AI_DECISION_SYMBOLS[0]
@@ -1092,7 +1107,7 @@ async def ensure_missed_intraday_ai_snapshots(now: datetime | None = None) -> di
 
     if not summary["ran"] and not summary["skipped"]:
         summary["status"] = "skipped"
-        summary["reason"] = "before_first_snapshot_window"
+        summary["reason"] = "window_passed" if summary["window_passed"] else "before_first_snapshot_window"
 
     return summary
 
@@ -1273,6 +1288,10 @@ async def ai_decision_endpoint(symbol: str = Query(default=None)):
                 repaired["symbol"] = sym
                 repaired["next_refresh_at_ist"] = next_open.isoformat()
                 repaired["eod_cache_only"] = True
+                # Keep the retry counters so a display refresh doesn't reset the quota guard.
+                for retry_field in ("fallback_attempts", "retryable", "retry_after_utc"):
+                    if retry_field in fallback_eod:
+                        repaired[retry_field] = fallback_eod[retry_field]
 
                 try:
                     import hashlib

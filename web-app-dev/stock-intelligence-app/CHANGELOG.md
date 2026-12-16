@@ -24,6 +24,16 @@ Version format:
 - Removed email addresses from `README.md`, `AUTH_SETUP.md` and `KEEP_SERVICES_RUNNING.md` (public repo). Docs only.
 
 ### Changed
+- Gemini calls wait and retry when Gemini is busy: 503/500/504 and timeouts get up to 2 retries (about 3s, then 8s); a per-minute 429 waits the delay Google asks for (up to 20s); a daily-quota 429 is not retried. Total wait per call is capped at about 22s, because startup waits on the EOD backfill.
+- A saved basic (rule-based fallback) EOD summary is no longer final. It is tagged with `fallback_attempts`, `retryable` and `retry_after_utc`, and a later wake redoes it with Gemini after 20 minutes, up to 4 tries per index per day. Startup log now shows `retried=`.
+- End-of-day outlooks are saved only for a closed session. GitHub's scheduler often starts the EOD job hours late or early (seen at 10:08 and 12:46 IST), which saved "today's" outlook from a half-finished day. `cron-eod`, the 15:30 job and the startup backfill now all target the last closed session (before 15:30 IST that is the previous trading day) and build it from that day's candles only. The in-process EOD job moved to 15:35 IST so the last candle is in.
+- A saved EOD outlook made before its session closed is redone once on the next run or wake after 15:30 IST. `captured_at` is now the real time the outlook was made. `cron-eod?force=true` redoes the day on purpose.
+- Scheduled 10:00 and 14:30 AI snapshots are captured only inside their own window (10:00 to 14:30, and 14:30 to 15:30). An early or late `cron-generate` call, the in-process job and the startup backfill now skip with `too_early` or `window_passed` instead of labelling another time of day as that snapshot. `cron-generate?force=true` still captures.
+
+### Security
+- The Gemini API key is sent in the `x-goog-api-key` header instead of the URL, so it no longer shows in error messages, logs or saved fallback text. Error text that is logged, cached or returned is also passed through `redact_secrets()`.
+
+### Changed
 - Dev preview `v2026.11.09-05`: dashboard price card shows the session move as an area chart, recent candles, RSI, band position, and the day range. Not on production yet.
 - Dev preview `v2026.11.09-04`: quieter trading-desk colors (slate panels, blue actions, market green and red). Not on production yet.
 
