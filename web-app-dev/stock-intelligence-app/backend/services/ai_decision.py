@@ -777,6 +777,47 @@ def _save_eod_fallback(cache_key: str, payload: dict, attempts: int, retryable: 
     cache_set(cache_key, json.dumps(payload), EOD_CACHE_TTL)
     return payload
 
+
+EOD_SESSION_CLOSE_IST = (15, 30)
+
+
+def eod_session_close_ist(session_day) -> datetime:
+    """15:30 IST on the given session day."""
+    return datetime.combine(
+        session_day, datetime.min.time().replace(hour=EOD_SESSION_CLOSE_IST[0], minute=EOD_SESSION_CLOSE_IST[1]),
+        tzinfo=IST,
+    )
+
+
+def eod_payload_made_before_close(payload: dict | None, real_now: datetime | None = None) -> bool:
+    """
+    True when a saved EOD outlook was made while its session was still open.
+    GitHub's scheduler can start the EOD job hours early or late; an outlook made
+    mid-session used partial data and should be redone once the session has closed.
+    """
+    if not isinstance(payload, dict):
+        return False
+    session_raw = payload.get("session_date")
+    captured_raw = payload.get("captured_at")
+    if not session_raw or not captured_raw:
+        return False
+    try:
+        session_day = datetime.fromisoformat(str(session_raw)[:10]).date()
+        captured = datetime.fromisoformat(str(captured_raw))
+    except ValueError:
+        return False
+    if captured.tzinfo is None:
+        captured = captured.replace(tzinfo=IST)
+    close_at = eod_session_close_ist(session_day)
+    if (real_now or datetime.now(timezone.utc)) < close_at:
+        return False  # session not closed yet; nothing better to redo with
+    return captured < close_at
+
+
+def eod_payload_needs_redo(payload: dict | None, real_now: datetime | None = None) -> bool:
+    """A saved EOD outlook is redone if it was made before the close, or is a basic fallback that is due."""
+    return eod_payload_made_before_close(payload, real_now) or eod_fallback_due_for_retry(payload, real_now)
+
 EOD_NEXT_DAY_PROMPT = """You are an expert intraday trader specializing in smart money concepts for Indian markets (NSE Nifty 50).
 
 Today's market session has ended. Analyze the following end-of-day data and provide a NEXT TRADING DAY outlook.
@@ -1489,6 +1530,7 @@ async def _build_rule_based_eod_fallback(
     now: datetime,
     reason: str,
     news_ctx: dict | None = None,
+    session_day=None,
 ) -> dict:
     """
     Build a deterministic EOD payload from market data when Gemini output
@@ -1511,7 +1553,12 @@ async def _build_rule_based_eod_fallback(
         else:
             intraday.index = intraday.index.tz_convert(IST)
 
-        latest_date = intraday.index.date[-1]
+        target_day = session_day or ist_now.date()
+        # Use the target session (never a later, possibly still-open day).
+        eligible = sorted({d for d in intraday.index.date if d <= target_day})
+        if not eligible:
+            raise ValueError("No market data on or before the target session for rule fallback.")
+        latest_date = eligible[-1]
         day_df = intraday[intraday.index.date == latest_date]
         if day_df.empty:
             raise ValueError("Could not isolate the latest session for rule fallback.")
@@ -1574,7 +1621,7 @@ async def _build_rule_based_eod_fallback(
                 "Rule-based EOD fallback used because AI output was unavailable. "
                 f"Reason: {reason[:90]}"
             ),
-            "captured_at": ist_now.isoformat(),
+            "captured_at": datetime.now(IST).isoformat(),
             "session_date": str(latest_date),
             "symbol": symbol,
             "analysis_status": "fallback",
@@ -1587,7 +1634,7 @@ async def _build_rule_based_eod_fallback(
         return _eod_fallback(symbol, reason)
 
 
-async def get_eod_analysis(symbol: str, now: datetime) -> dict:
+async def get_eod_analysis(symbol: str, now: datetime, force: bool = False) -> dict:
     """
     Run end-of-day / next-trading-day outlook analysis.
     Fetches today's full session data (or last trading day if weekend).
@@ -1603,27 +1650,33 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
         "fetched_at": now.astimezone(IST).isoformat(),
     }
 
-    # Build cache key for today's EOD
+    # `now` is a time on the target session day (callers pass 15:31 IST of the
+    # last closed session). The cache key and the data both use that day.
     ist_now = now.astimezone(IST)
+    session_day = ist_now.date()
     date_str = ist_now.strftime("%Y-%m-%d")
     cache_key = f"{EOD_CACHE_KEY_PREFIX}{date_str}:{hashlib.md5(symbol.encode()).hexdigest()}"
 
     # Check cache first. A saved basic fallback is redone once its cooldown passes.
     attempts = 1
-    cached = cache_get(cache_key)
+    cached = None if force else cache_get(cache_key)
     if cached:
         try:
             cached_payload = json.loads(cached)
         except Exception:
             cached_payload = None
         if isinstance(cached_payload, dict):
-            if not eod_fallback_due_for_retry(cached_payload):
+            if not eod_payload_needs_redo(cached_payload):
                 return cached_payload
             try:
                 attempts = int(cached_payload.get("fallback_attempts", 0) or 0) + 1
             except (TypeError, ValueError):
                 attempts = 1
-            logger.warning("EOD %s: redoing saved basic summary with Gemini (attempt %d)", symbol, attempts)
+            if eod_payload_made_before_close(cached_payload):
+                attempts = 1
+                logger.warning("EOD %s %s: redoing outlook that was made before the close", symbol, date_str)
+            else:
+                logger.warning("EOD %s: redoing saved basic summary with Gemini (attempt %d)", symbol, attempts)
 
     if not settings.gemini_api_key:
         fallback_payload = await _build_rule_based_eod_fallback(
@@ -1631,6 +1684,7 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
             now=now,
             reason="GEMINI_API_KEY not configured on Render.",
             news_ctx=news_ctx,
+            session_day=session_day,
         )
         _save_eod_fallback(cache_key, fallback_payload, attempts, retryable=False)
         return fallback_payload
@@ -1646,6 +1700,7 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
                 now=now,
                 reason="No market data available for EOD analysis.",
                 news_ctx=news_ctx,
+                session_day=session_day,
             )
             _save_eod_fallback(cache_key, fallback_payload, attempts)
             return fallback_payload
@@ -1653,16 +1708,18 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
         # Convert to IST
         df.index = df.index.tz_convert(IST)
 
-        # Get the most recent trading day's data (last day with data)
-        latest_date = df.index.date[-1]
+        # Use the target session's data only. Taking "the last day with data"
+        # let an early job build tomorrow's outlook from a half-finished session.
+        latest_date = session_day
         day_df = df[df.index.date == latest_date]
 
         if day_df.empty:
             fallback_payload = await _build_rule_based_eod_fallback(
                 symbol=symbol,
                 now=now,
-                reason="Could not isolate last trading day data.",
+                reason=f"Market data for {date_str} is not available yet.",
                 news_ctx=news_ctx,
+                session_day=session_day,
             )
             _save_eod_fallback(cache_key, fallback_payload, attempts)
             return fallback_payload
@@ -1705,7 +1762,7 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
         text = _extract_json(raw_text)
         logger.debug("Gemini EOD extracted JSON (first 300): %s", text[:300])
         result = json.loads(text)
-        result["captured_at"] = ist_now.isoformat()
+        result["captured_at"] = datetime.now(IST).isoformat()
         result["session_date"] = str(latest_date)
         result["symbol"] = symbol
         result["analysis_status"] = "full"
@@ -1740,7 +1797,7 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
             repaired.setdefault("next_day_target", None)
             repaired.setdefault("alert_levels", [])
             repaired.setdefault("reasoning", "Using repaired EOD output due temporary AI format issue.")
-            repaired["captured_at"] = ist_now.isoformat()
+            repaired["captured_at"] = datetime.now(IST).isoformat()
             if "latest_date" in locals():
                 repaired["session_date"] = str(latest_date)
             repaired["symbol"] = symbol
@@ -1766,6 +1823,7 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
             now=now,
             reason="Temporary AI formatting issue. Using rule-based fallback.",
             news_ctx=news_ctx,
+            session_day=session_day,
         )
         _save_eod_fallback(cache_key, fallback_payload, attempts)
         return fallback_payload
@@ -1777,6 +1835,7 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
             now=now,
             reason=f"Gemini API error {e.response.status_code}",
             news_ctx=news_ctx,
+            session_day=session_day,
         )
         _save_eod_fallback(cache_key, fallback_payload, attempts)
         return fallback_payload
@@ -1787,6 +1846,7 @@ async def get_eod_analysis(symbol: str, now: datetime) -> dict:
             now=now,
             reason=redact_secrets(e),
             news_ctx=news_ctx,
+            session_day=session_day,
         )
         _save_eod_fallback(cache_key, fallback_payload, attempts)
         return fallback_payload
