@@ -164,6 +164,7 @@ The free-tier rules above come from each provider's own docs, checked on 2026-12
   | `stock-intelligence-ci.yml` | On push / pull request | Build and test checks |
 
   GitHub often starts timed jobs late, sometimes by several hours. That is normal on the free plan.
+  Because of that, the 10:00 and 14:30 AI snapshots no longer depend on GitHub alone: a Vercel Cron wake-up and a market-hours keepalive inside the backend hold Render awake on trading days. See **What holds the 10:00 and 14:30 AI snapshots in place** in `KEEP_SERVICES_RUNNING.md`.
 - **Secrets it reads (names only):** `CHECKPOINT_CRON_PROD_BASE_URL`, `CHECKPOINT_CRON_PROD_SECRET`, `CHECKPOINT_CRON_DEV_BASE_URL`, `CHECKPOINT_CRON_DEV_SECRET` (repo **Settings → Secrets and variables → Actions**). The base URL is the Render root address only, without `/health`.
 - **Dashboard:** https://github.com/rupendra-bukke/Google-Antigravity/actions
 - **Free limits that matter:** in a **public** repo, timed jobs are **switched off automatically after 60 days with no repo activity** (no commits). They do not turn back on by themselves. The **Heartbeat** job (added 2026-12-13) prevents this by making one small commit a month. It uses the built-in GitHub token, so it needs no secret.

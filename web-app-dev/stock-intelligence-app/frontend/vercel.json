@@ -4,5 +4,15 @@
     "buildCommand": "npm run build",
     "installCommand": "npm install",
     "outputDirectory": ".next",
-    "ignoreCommand": "git diff --quiet HEAD^ HEAD ."
+    "ignoreCommand": "git diff --quiet HEAD^ HEAD .",
+    "crons": [
+        {
+            "path": "/api/cron/wake",
+            "schedule": "0 3 * * 1-5"
+        },
+        {
+            "path": "/api/cron/wake",
+            "schedule": "0 8 * * 1-5"
+        }
+    ]
 }

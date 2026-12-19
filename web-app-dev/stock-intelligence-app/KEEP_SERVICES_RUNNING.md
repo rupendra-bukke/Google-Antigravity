@@ -57,6 +57,17 @@ The keepalive call is `GET /health/keepalive` with the cron secret. It reuses th
 
 Those base URLs must be the Render root only, for example `https://stock-intelligence-api.onrender.com`, not `/health`.
 
+### What holds the 10:00 and 14:30 AI snapshots in place
+
+GitHub started these jobs about 6 to 7 hours late on 2026-12-17 and 2026-12-18 (the 14:30 job ran at about 21:00 IST), so the backend rightly refused to save a "14:30" snapshot at night. Render had also gone to sleep just before 14:30, so its own 14:30 job never ran. Two things now cover this:
+
+| What | When (IST) | What it does |
+|------|-----------|--------------|
+| **Vercel Cron** (`frontend/vercel.json` → `/api/cron/wake`) | Weekdays, once between 08:30 and 09:29 and once between 13:30 and 14:29 (Hobby plan starts the job at some point within that hour) | Calls `/health` on the prod and dev Render APIs to wake them. Runs only on the production Vercel deployment. |
+| **Market-hours keepalive** (`backend/services/market_keepalive.py`) | Trading days 08:30 to 15:45, every 10 minutes, while the server is awake | The backend calls its own public `/health` so Render does not put it to sleep. Its own 10:00, 14:30 and 15:35 jobs then run on time. |
+
+Cost: this keeps each Render service awake for about 7 hours on a trading day, roughly 150 hours a month each, about 300 for prod and dev together. Render's free plan gives 750 hours a month for the whole account. To turn the keepalive off on one service, add `MARKET_KEEPALIVE=off` to that service's environment on Render.
+
 You do **not** need to:
 
 - Leave a browser tab open

@@ -23,6 +23,9 @@ Version format:
 - Monthly **Heartbeat** workflow (`.github/workflows/stock-intelligence-heartbeat.yml`): commits the date to `.github/heartbeat.txt` on `main` on the 1st of each month, so GitHub never switches off the scheduled jobs after 60 quiet days. No app code change.
 - Removed email addresses from `README.md`, `AUTH_SETUP.md` and `KEEP_SERVICES_RUNNING.md` (public repo). Docs only.
 
+### Fixed
+- The 14:30 IST AI snapshot (and often the 10:00 one) was skipped on prod and dev on 2026-12-17 and 2026-12-18. Render's free server went to sleep just before 14:30, so its own job did not run, and GitHub started the backup job about 6.5 hours late, after the snapshot window had closed. Now: (1) on trading days from 08:30 to 15:45 IST the backend calls its own `/health` every 10 minutes while awake, so Render keeps it up (`services/market_keepalive.py`, turn off with `MARKET_KEEPALIVE=off`); (2) Vercel Cron calls new route `/api/cron/wake` on weekdays once between 08:30 and 09:29 IST and once between 13:30 and 14:29 IST, which wakes the prod and dev APIs (production deployment only; optional `WAKE_BACKEND_URLS`, `CRON_SECRET`); (3) the 10:00 and 14:30 snapshot jobs may start up to 10 minutes late if the server is busy at the slot time. The GitHub AI Snapshot job stays as a third backup. Dev only for now.
+
 ### Changed
 - Gemini calls wait and retry when Gemini is busy: 503/500/504 and timeouts get up to 2 retries (about 3s, then 8s); a per-minute 429 waits the delay Google asks for (up to 20s); a daily-quota 429 is not retried. Total wait per call is capped at about 22s, because startup waits on the EOD backfill.
 - A saved basic (rule-based fallback) EOD summary is no longer final. It is tagged with `fallback_attempts`, `retryable` and `retry_after_utc`, and a later wake redoes it with Gemini after 20 minutes, up to 4 tries per index per day. Startup log now shows `retried=`.
