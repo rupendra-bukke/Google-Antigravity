@@ -27,6 +27,12 @@ from routers.finance import router as finance_router
 from services.career_pulse import ensure_today_career_pulse_on_startup, generate_career_pulse
 from services.market_data import is_nse_trading_day
 from services.keepalive import ping_supabase_auth, ping_upstash_redis
+from services.market_keepalive import (
+    KEEPALIVE_EVERY_MINUTES,
+    keepalive_base_url,
+    keepalive_enabled,
+    market_hours_self_ping,
+)
 
 IST = timezone(timedelta(hours=5, minutes=30))
 scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
@@ -104,7 +110,28 @@ for snapshot_id, hour, minute in AI_SNAPSHOT_SCHEDULE:
         args=[snapshot_id],
         id=f"ai_snapshot_{snapshot_id}",
         replace_existing=True,
+        # If the event loop is busy (a Gemini call) right at the slot time, still
+        # run the job a little late; the window check inside keeps it honest.
+        misfire_grace_time=600,
+        coalesce=True,
     )
+
+
+async def _run_market_keepalive():
+    """Stop Render's free plan from sleeping during market hours (see services/market_keepalive.py)."""
+    result = await market_hours_self_ping()
+    if result.get("status") != "skipped":
+        print(f"[KEEPALIVE] self-ping {result}")
+
+
+scheduler.add_job(
+    _run_market_keepalive,
+    CronTrigger(day_of_week="mon-fri", hour="8-15", minute=f"*/{KEEPALIVE_EVERY_MINUTES}"),
+    id="market_keepalive",
+    replace_existing=True,
+    misfire_grace_time=120,
+    coalesce=True,
+)
 
 
 async def _run_scheduled_career_pulse(job_id: str):
@@ -220,6 +247,10 @@ async def lifespan(app: FastAPI):
     print(f"[SCHEDULER] started with {len(AI_SNAPSHOT_SCHEDULE)} saved AI snapshot jobs (IST, Mon-Fri)")
     print(f"[SCHEDULER] started with {len(CAREER_PULSE_SCHEDULE)} career pulse jobs (IST, daily)")
     print("[SCHEDULER] external checkpoint wake/capture endpoints ready for GitHub Actions")
+    if keepalive_enabled() and keepalive_base_url():
+        print(f"[SCHEDULER] market-hours keepalive on: self-ping every {KEEPALIVE_EVERY_MINUTES} min, 08:30-15:45 IST on trading days")
+    else:
+        print("[SCHEDULER] market-hours keepalive off (MARKET_KEEPALIVE=off or no RENDER_EXTERNAL_URL)")
     await _run_startup_eod_backfill()
     await _run_startup_career_pulse_backfill()
     await _run_startup_ai_snapshot_backfill()
