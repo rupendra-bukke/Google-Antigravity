@@ -1,6 +1,7 @@
 """FastAPI application entry point with checkpoint scheduler."""
 
 import hmac
+import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -35,7 +36,18 @@ from services.market_keepalive import (
 )
 
 IST = timezone(timedelta(hours=5, minutes=30))
-scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
+
+# Render captures stdout through a pipe, which Python buffers, so print() lines from
+# scheduled jobs showed up late or were lost when the server went to sleep.
+try:
+    sys.stdout.reconfigure(line_buffering=True)
+except Exception:
+    pass
+# Every CronTrigger must name the time zone itself. APScheduler 3 gives a bare
+# CronTrigger(...) the server's local zone (UTC on Render), not the scheduler's,
+# which ran the "14:30" snapshot at 20:00 IST and the 09:15 checkpoint at 14:45 IST.
+SCHEDULER_TZ = "Asia/Kolkata"
+scheduler = AsyncIOScheduler(timezone=SCHEDULER_TZ)
 
 CHECKPOINT_SCHEDULE = [
     ("0915", 9, 15),
@@ -75,7 +87,7 @@ async def _run_scheduled_checkpoint(checkpoint_id: str):
 for cp_id, hour, minute in CHECKPOINT_SCHEDULE:
     scheduler.add_job(
         _run_scheduled_checkpoint,
-        CronTrigger(day_of_week="mon-fri", hour=hour, minute=minute),
+        CronTrigger(timezone=SCHEDULER_TZ, day_of_week="mon-fri", hour=hour, minute=minute),
         args=[cp_id],
         id=f"checkpoint_{cp_id}",
         replace_existing=True,
@@ -106,7 +118,7 @@ async def _run_scheduled_ai_snapshot(snapshot_id: str):
 for snapshot_id, hour, minute in AI_SNAPSHOT_SCHEDULE:
     scheduler.add_job(
         _run_scheduled_ai_snapshot,
-        CronTrigger(day_of_week="mon-fri", hour=hour, minute=minute),
+        CronTrigger(timezone=SCHEDULER_TZ, day_of_week="mon-fri", hour=hour, minute=minute),
         args=[snapshot_id],
         id=f"ai_snapshot_{snapshot_id}",
         replace_existing=True,
@@ -126,7 +138,7 @@ async def _run_market_keepalive():
 
 scheduler.add_job(
     _run_market_keepalive,
-    CronTrigger(day_of_week="mon-fri", hour="8-15", minute=f"*/{KEEPALIVE_EVERY_MINUTES}"),
+    CronTrigger(timezone=SCHEDULER_TZ, day_of_week="mon-fri", hour="8-15", minute=f"*/{KEEPALIVE_EVERY_MINUTES}"),
     id="market_keepalive",
     replace_existing=True,
     misfire_grace_time=120,
@@ -146,7 +158,7 @@ async def _run_scheduled_career_pulse(job_id: str):
 for job_id, hour, minute in CAREER_PULSE_SCHEDULE:
     scheduler.add_job(
         _run_scheduled_career_pulse,
-        CronTrigger(hour=hour, minute=minute),
+        CronTrigger(timezone=SCHEDULER_TZ, hour=hour, minute=minute),
         args=[job_id],
         id=f"career_pulse_{job_id}",
         replace_existing=True,
@@ -172,7 +184,7 @@ async def _trigger_eod_analysis():
 
 scheduler.add_job(
     _trigger_eod_analysis,
-    CronTrigger(day_of_week="mon-fri", hour=15, minute=35),
+    CronTrigger(timezone=SCHEDULER_TZ, day_of_week="mon-fri", hour=15, minute=35),
     id="eod_analysis",
     replace_existing=True,
 )
@@ -193,14 +205,14 @@ async def _run_eod_reconcile():
 
 scheduler.add_job(
     _run_eod_reconcile,
-    CronTrigger(day_of_week="mon-fri", hour=15, minute=31),
+    CronTrigger(timezone=SCHEDULER_TZ, day_of_week="mon-fri", hour=15, minute=31),
     id="eod_reconcile_1531",
     replace_existing=True,
 )
 
 scheduler.add_job(
     _run_eod_reconcile,
-    CronTrigger(day_of_week="mon-fri", hour=15, minute=36),
+    CronTrigger(timezone=SCHEDULER_TZ, day_of_week="mon-fri", hour=15, minute=36),
     id="eod_reconcile_1536",
     replace_existing=True,
 )
