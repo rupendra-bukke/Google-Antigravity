@@ -469,6 +469,21 @@ function GoldSchemeCard({ g }: { g: GoldScheme }) {
                 <OptionBox title="By weight" option={g.byWeight} best={g.better === "Weight"} chosen={/^w/i.test(g.chosen)} />
                 <OptionBox title="By amount" option={g.byAmount} best={g.better === "Amount"} chosen={/^a/i.test(g.chosen)} />
             </div>
+            {g.amountBuys > 0 && g.finalGold > 0 && (() => {
+                const diff = g.finalGold - g.amountBuys;
+                const pick = Math.abs(diff) < 0.0005 ? "Same either way" : diff > 0 ? "Weight is better" : "Amount is better";
+                return (
+                    <div className="mt-2 rounded-md bg-terminal-bg p-2 text-xs">
+                        <p className="text-terminal-muted">
+                            Grams check: its own gold <span className="text-terminal-text">{grams(g.finalGold)}</span> vs what its amount buys today{" "}
+                            <span className="text-terminal-text">{grams(g.amountBuys)}</span>
+                        </p>
+                        <p className="mt-0.5 font-semibold text-bb-green">
+                            {pick}{Math.abs(diff) >= 0.0005 && ` by ${grams(Math.abs(diff))}`}
+                        </p>
+                    </div>
+                );
+            })()}
             {g.breakEven > 0 && (
                 <p className="mt-2 text-xs text-terminal-muted">By weight wins when the 22K rate is above {money(g.breakEven)}/g.</p>
             )}

@@ -95,6 +95,8 @@ export interface GoldScheme {
     id: string; name: string; start: string; matures: string; monthly: number; months: number;
     paid: number; gold: number; status: string; active: boolean; redeemed: boolean;
     finalAmount: number; finalGold: number;
+    /** Grams the final amount buys at the day's 22K rate (Sheet formula). 0 when the column is missing. */
+    amountBuys: number;
     byWeight: GoldOption; byAmount: GoldOption;
     better: "Weight" | "Amount" | ""; breakEven: number;
     use: boolean; chosen: string; redeemedOn: string; notes: string;
@@ -449,7 +451,7 @@ export function computeFinance(data: FinanceData): FinanceSummary {
             id, name: str(get(r, "Scheme")) || id, start: isoDate(get(r, "Start Date")), matures: isoDate(get(r, "Maturity Date")),
             monthly, months, paid: num(get(r, "Paid So Far")), gold: goldSoFar, status,
             active: low(status) === "active", redeemed: low(status) === "redeemed",
-            finalAmount, finalGold, byWeight, byAmount, better,
+            finalAmount, finalGold, amountBuys: num(get(r, "Amount Buys (g)")), byWeight, byAmount, better,
             // The weight option is worth more once the 22K rate is above this.
             breakEven: finalGold ? byAmount.value / finalGold : 0,
             use: yes(get(r, "Use In Purchase")), chosen: str(get(r, "Chosen Option")),
