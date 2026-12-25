@@ -33,11 +33,14 @@ TABS: dict[str, str] = {
     "debts": "Debt Settlements",
     "family": "Phupa",
     "toCheck": "To Check",
+    "goldSchemes": "Gold Schemes",
+    "goldPayments": "Gold Scheme Payments",
+    "goldCalc": "Gold Calculator",
 }
 
 # Tabs the page can live without. If one is missing, the page still loads and
 # lists it under missingTabs. Every other tab must exist.
-OPTIONAL_TABS = {"schoolPayments"}
+OPTIONAL_TABS = {"schoolPayments", "goldSchemes", "goldPayments", "goldCalc"}
 
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
 CACHE_SECONDS = 60
@@ -69,12 +72,19 @@ def _serial_to_iso(value: float) -> str:
     return (SHEETS_EPOCH + timedelta(days=int(value))).isoformat()
 
 
+def _is_date_header(header: str) -> bool:
+    """True for date columns ("Due Date", "Paid Date"), not amounts like "Paid To Date (₹)"."""
+    h = header.lower()
+    return "date" in h and "to date" not in h and "₹" not in h
+
+
 def rows_from_values(values: list[list]) -> list[dict]:
     """Turn a tab's cell grid into a list of {header: value} rows.
 
     Row 1 holds the headers. Rows with an empty first cell are skipped.
     Numbers in a column whose header mentions "date" are Sheets date serials
-    and become yyyy-mm-dd text.
+    and become yyyy-mm-dd text. Amount columns such as "Paid To Date (₹)" are
+    left as numbers.
     """
     if len(values) < 2:
         return []
@@ -88,7 +98,7 @@ def rows_from_values(values: list[list]) -> list[dict]:
             if not header:
                 continue
             value = raw[j] if j < len(raw) else ""
-            if "date" in header.lower() and isinstance(value, (int, float)) and not isinstance(value, bool):
+            if _is_date_header(header) and isinstance(value, (int, float)) and not isinstance(value, bool):
                 value = _serial_to_iso(value)
             row[header] = value
         rows.append(row)
@@ -97,6 +107,24 @@ def rows_from_values(values: list[list]) -> list[dict]:
 
 def _quote_tab(name: str) -> str:
     return "'" + name.replace("'", "''") + "'"
+
+
+async def _tab_titles(token: str) -> set[str] | None:
+    """Names of the tabs in the Sheet (one small metadata call), or None if that fails."""
+    url = f"https://sheets.googleapis.com/v4/spreadsheets/{settings.finance_sheet_id}"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                url,
+                params={"fields": "sheets.properties.title"},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except httpx.HTTPError:
+        return None
+    if resp.status_code >= 400:
+        return None
+    sheets = resp.json().get("sheets", [])
+    return {str(s.get("properties", {}).get("title", "")) for s in sheets}
 
 
 async def read_finance(force: bool = False) -> dict:
@@ -126,11 +154,18 @@ async def read_finance(force: bool = False) -> dict:
     missing: list[str] = []
     resp = await fetch(keys)
     if resp.status_code == 400:
-        # Google rejects the whole call when one tab is missing. Retry without
-        # the optional tabs so the page still loads.
-        missing = [TABS[k] for k in keys if k in OPTIONAL_TABS]
-        keys = [k for k in keys if k not in OPTIONAL_TABS]
-        resp = await fetch(keys)
+        # Google rejects the whole call when one tab is missing. Find out which
+        # optional tabs are really missing and retry without just those, so the
+        # page still loads and the other optional tabs still show.
+        titles = await _tab_titles(token)
+        if titles is None:
+            drop = [k for k in keys if k in OPTIONAL_TABS]
+        else:
+            drop = [k for k in keys if k in OPTIONAL_TABS and TABS[k] not in titles]
+        if drop:
+            missing = [TABS[k] for k in drop]
+            keys = [k for k in keys if k not in drop]
+            resp = await fetch(keys)
 
     if resp.status_code in (401, 403, 404):
         raise HTTPException(status_code=502, detail="Google Sheets refused access. Check the Sheet is shared with the service account.")
