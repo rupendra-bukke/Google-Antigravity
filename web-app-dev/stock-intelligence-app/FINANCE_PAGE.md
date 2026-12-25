@@ -21,7 +21,7 @@ Seven tabs:
 | **Chits** | Each chit set with instalments paid, overdue and upcoming, closed sets, and what is still to pay month by month |
 | **School** | Total fees, paid, still to pay, and money paid to the school but not yet split between the children. Fees per child with status (Paid, Partial, Due). Every lump-sum payment to the school, grouped by academic year |
 | **People** | Friend ledger with a running balance per person and what the balance means, family entries grouped as owed, received and kept separate, and debt settlements |
-| **Gold** | Gold savings schemes. A summary from the Sheet's Gold Calculator (best option, gold grams, heaviest chain within budget, chain cost, extra cash, within budget, recommendation) and every way of redeeming all schemes together (all by weight, all by amount, best per scheme, your chosen options) with the chain weight each covers. Then one card per scheme: progress, gold so far and at maturity, the **weight option** vs the **amount option** side by side with the chain grams each covers and which is better, the break-even rate, and its payments |
+| **Gold** | Gold savings schemes, kept simple. One card per scheme with **by weight** and **by amount** side by side (chain grams each covers and what it is worth), which is better, and the 22K rate where by weight starts to win. Payments open under each card. Then "If you buy the chain now" from the Gold Calculator (best way, heaviest chain in budget, chain cost, extra cash, recommendation, each way of redeeming all schemes together), and the calculator's Open / Done checklist |
 | **To Check** | Open questions from the Sheet's To Check tab, with the value the Sheet has now |
 
 Top right: **Refresh** reads the Sheet again straight away. **Change PIN** changes your PIN. **Lock** locks the page now.
@@ -88,7 +88,7 @@ Key points:
 | `backend/config.py` | Reads the `FINANCE_*` / `GOOGLE_*` settings |
 | `backend/requirements.txt` | Adds `google-auth` and `requests` |
 | `frontend/src/lib/financeCompute.ts` | All the maths: totals, overdue, due in the next 30 days, running balances, flags |
-| `frontend/src/app/finance/page.tsx` | The page, the Set / Enter / Change PIN screens, auto-lock, and the seven tabs (Gold: `Gold`, `GoldSchemeCard`, `GoldCalc`) |
+| `frontend/src/app/finance/page.tsx` | The page, the Set / Enter / Change PIN screens, auto-lock, and the seven tabs (Gold: `Gold`, `GoldSchemeCard`, `GoldAnswer`, `GoldChecklist`) |
 | `frontend/src/lib/financeAccess.ts` | Asks `/access` once per login, so the menu knows whether to show Finance |
 | `frontend/src/app/components/Sidebar.tsx` + `NavIcons.tsx` | The **Finance** menu item (owner only) and wallet icon |
 
@@ -215,11 +215,11 @@ The exceptions are the tabs listed in `OPTIONAL_TABS`: `School Payments` and the
 | Phupa (Family) | Entry ID, Date, Description / Category, Amount Due, Amount Received, Needs Check |
 | Debt Settlements | Debt ID, Bank / Lender, Liability Type, Settlement Amount, Paid Amount, Settlement Date, Payment Status, Closure Status, No-Dues Status, Needs Check |
 | To Check | Check ID, Sheet, Row ID, Field, Value Now (best guess), Question, Your Answer, Status |
-| Gold Schemes | Scheme ID, Scheme, Jeweller, Purpose, Joining Date, Maturity Date, Monthly Amount, Tenure (Months), Planned Total, Instalments Paid, Paid To Date, Remaining, Instalments Left, Recorded Weight (g), Est. Final Weight (g), Avg Rate Paid (₹/g), Status, Settlement Weight (g), Settlement Amount, Weight Option Value, Weight Option Chain (g), Same-Weight Chain Extra Cash, Amount Option Value, Amount Option Chain (g), Break-even Rate (₹/g), Better Option, Better Option Value, Include In Purchase, Chosen Option, Chosen Value, Redeemed Date, Notes, Needs Check, Check Note |
+| Gold Schemes | Scheme ID, Scheme, Start Date, Maturity Date, Monthly, Months, Paid So Far, Gold So Far (g), Status, Final Amount, Final Gold (g), By Weight: Chain (g), By Weight: Value, By Amount: Chain (g), By Amount: Value, Better Option, Use In Purchase, Chosen Option, Redeemed Date, Notes |
 | Gold Scheme Payments | Payment ID, Scheme ID, Instalment No, Instalments Covered, Paid Date, Gold Rate (₹/g), Amount, Weight (g), Status, Notes, Needs Check, Check Note |
-| Gold Calculator | Item, Value, Note (one label per row, see below) |
+| Gold Calculator | Item, Value (columns A and B, one label per row, see below). The scheme table in columns D to L is not read; the page takes those numbers from Gold Schemes. `Gold Helper` is not read |
 
-Headers with a unit, like `Recorded Weight (g)` or `Avg Rate Paid (₹/g)`, must keep the `(g)` part (only `₹` is ignored when matching).
+Headers with a unit, like `Gold So Far (g)` or `Gold Rate (₹/g)`, must keep the `(g)` part (only `₹` is ignored when matching).
 
 A missing column does not crash the page. Its value is read as empty or 0, so totals can quietly go wrong. Check the numbers after renaming a header.
 
@@ -241,9 +241,9 @@ A missing column does not crash the page. Its value is read as empty or 0, so to
 | School Fees → Paid Amount | The school's split of your lump sums onto that fee row. Per child: paid = sum of these, remaining = Amount Due minus Paid Amount |
 | School Payments | One row per lump sum you paid the school. For each academic year that has payments here: not yet split = payments minus the Paid Amount on that year's fee rows. "Still to pay" for school = fee balances minus any not-yet-split money. Years with no payment rows are ignored. Negative means the school split more than the payments listed (a payment is missing from this tab) |
 | To Check → Status | Starts with Done, Closed, Resolved or Fixed = answered. Anything else (or empty) = open |
-| Gold Schemes | One row per scheme, any number. A new row shows as a new card with no code change. Status `Redeemed` moves the scheme to a Redeemed list and leaves it out of the totals; `Active` schemes with instalments left count in "Monthly now". The option values, chain grams, break-even rate and better option come from the Sheet's formulas. If Better Option is empty, the higher of the two values wins; if Break-even Rate is empty, it is Amount Option Value ÷ Est. Final Weight |
-| Gold Scheme Payments | Linked to a scheme by Scheme ID. Status starting with "Paid" counts as paid; anything else is still to come. One row may cover several instalments (Instalments Covered). The card warns when the paid total here differs from Paid To Date on the scheme row |
-| Gold Calculator | Read by the label in column A, not by cell address, so rows can move. A label in capitals with no value starts a section (INPUTS, CHAIN COST). The value's format comes from the label: `(₹…)` money, `(%)` percent, `(g)` grams, "date" a date. The summary looks for these labels: Purchase date, 22K rate on purchase date (₹/g), Today's 22K rate (₹/g), Chain cost per gram (₹), Extra cash budget (₹), Schemes allowed in one purchase?, Separate weight/amount choice per scheme?, Best eligible option, Best eligible value (₹), Gold weight available (g), Max chain weight within budget (g), Chain weight (g), Total chain cost (₹), Extra cash needed (₹), Within budget?, Recommendation, and the four "All by weight / All by amount / Best per scheme / Your chosen options: value (₹) / chain (g)" rows. Renaming one of these labels shows "-" in the summary; "Show all calculator rows" still lists every row |
+| Gold Schemes | One row per scheme, any number. A new row shows as a new card with no code change. Status `Redeemed` moves the scheme to a short Redeemed list. Use In Purchase not Yes shows "Not counted in the purchase". Chain grams, values and Better Option come from the Sheet's formulas; if Better Option is empty, the higher value wins. The break-even rate is By Amount: Value ÷ Final Gold |
+| Gold Scheme Payments | Linked to a scheme by Scheme ID, shown under "Show payments" on its card. Status starting with "Paid" counts as paid; anything else is still to come. One row may cover several instalments (Instalments Covered). Rows with Needs Check = Yes show their Check Note |
+| Gold Calculator | Read by the label in column A, not by cell address, so rows can move. A label with no small letters and no number next to it starts a section (INPUTS, ANSWER). Rows whose value is `Open` or `Done` make the checklist. The value's format comes from the label: `₹` money, `(%)` percent, `(g)` grams, "date" a date. The answer card looks for these labels: Best option, Scheme value used (₹), Max chain within budget (g), Total chain cost (₹), Chain weight (g), Extra cash needed (₹), Extra cash budget (₹), Within budget?, Recommendation, All by weight (₹), All by amount (₹), Best per scheme (₹), Your chosen options (₹), 22K rate (₹/g), Rate source, Purchase date, Separate choice per scheme allowed?. Renaming one shows "-" there; "Show all calculator rows" still lists every row |
 | Any "date" column | Use real Sheet dates, not text, so they convert cleanly |
 
 ### Safe vs needs a code change

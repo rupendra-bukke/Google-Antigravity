@@ -378,176 +378,145 @@ function People({ R }: { R: FinanceSummary }) {
 
 const grams = (n: number) => `${(n || 0).toFixed(3)} g`;
 
-/** Format a Gold Calculator value from the unit in its label: (₹), (%), (g), or a date. */
+/** Format a Gold Calculator value from the unit in its label: ₹, %, (g), or a date. */
 function calcValue(line: GoldCalcLine | undefined): string {
     if (!line) return "-";
     const v = line.value;
     const label = line.label.toLowerCase();
     if (typeof v === "number") {
-        // Units first: "22K rate on purchase date (₹/g)" is money, not a date.
         if (label.includes("₹")) return money(v);
         if (label.includes("(%)")) return `${(Math.abs(v) <= 1 ? v * 100 : v).toFixed(1)}%`;
         if (/\(g\)/.test(label)) return grams(v);
         if (/\bdate\b/.test(label)) return fmtDate(serialToIso(v));
-        if (/\bschemes\b/.test(label)) return String(v);
         return String(Math.round(v * 1000) / 1000);
     }
     const t = String(v ?? "").trim();
     return t || "-";
 }
 
-/** Labels used for the calculator summary. Each is looked up by name, so the rows can move. */
+/** Gold Calculator labels the answer card uses. Looked up by name, so rows can move. */
 const CALC = {
+    rate: "22K rate (₹/g)",
+    rateSource: "Rate source",
     purchaseDate: "Purchase date",
-    purchaseRate: "22K rate on purchase date (₹/g)",
-    todayRate: "Today's 22K rate (₹/g)",
-    perGram: "Chain cost per gram (₹)",
     budget: "Extra cash budget (₹)",
-    sameDayRule: "Schemes allowed in one purchase?",
-    perSchemeRule: "Separate weight/amount choice per scheme?",
-    bestOption: "Best eligible option",
-    bestValue: "Best eligible value (₹)",
-    goldGrams: "Gold weight available (g)",
-    maxChain: "Max chain weight within budget (g)",
+    perScheme: "Separate choice per scheme allowed?",
     chainWeight: "Chain weight (g)",
+    bestOption: "Best option",
+    valueUsed: "Scheme value used (₹)",
+    maxChain: "Max chain within budget (g)",
     totalCost: "Total chain cost (₹)",
     extraCash: "Extra cash needed (₹)",
-    withinBudget: "Within budget?",
+    within: "Within budget?",
     recommendation: "Recommendation",
 };
+/** The ways of redeeming all schemes together, as the calculator names them. */
+const CALC_WAYS = ["All by weight (₹)", "All by amount (₹)", "Best per scheme (₹)", "Your chosen options (₹)"];
+const isCheck = (l: GoldCalcLine) => /^(open|done)$/i.test(String(l.value ?? "").trim());
 
-/** Both ways of redeeming the included schemes together, from the calculator. */
-const CALC_WAYS = [
-    { name: "All by weight", value: "All by weight: value (₹)", chain: "All by weight: chain (g)" },
-    { name: "All by amount", value: "All by amount: value (₹)", chain: "All by amount: chain (g)" },
-    { name: "Best per scheme", value: "Best per scheme: value (₹)", chain: "Best per scheme: chain (g)" },
-    { name: "Your chosen options", value: "Your chosen options: value (₹)", chain: "Your chosen options: chain (g)" },
-];
-
-function OptionBox({ title, value, chain, extra, best, chosen }: {
-    title: string; value: number; chain: number; extra?: ReactNode; best: boolean; chosen: boolean;
-}) {
+function OptionBox({ title, option, best, chosen }: { title: string; option: { chain: number; value: number }; best: boolean; chosen: boolean }) {
     return (
         <div className={`rounded-md border p-3 ${best ? "border-bb-green/60 bg-bb-green/5" : "border-terminal-border"}`}>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-1">
                 <p className="section-label">{title}</p>
                 <div>{best && <Chip tone="good">Better</Chip>}{chosen && <Chip>Chosen</Chip>}</div>
             </div>
-            <p className="mt-1 text-lg font-semibold tabular-nums text-terminal-text">{money(value)}</p>
-            <p className="text-xs text-terminal-muted">Covers a chain of <span className="text-terminal-text">{grams(chain)}</span></p>
-            {extra && <p className="mt-1 text-xs text-terminal-muted">{extra}</p>}
+            <p className="mt-1 text-lg font-semibold tabular-nums text-terminal-text">{grams(option.chain)}</p>
+            <p className="text-xs text-terminal-muted">chain · worth {money(option.value)}</p>
         </div>
     );
 }
 
 function GoldSchemeCard({ g }: { g: GoldScheme }) {
-    const pct = g.tenure ? Math.round((g.paidCount / g.tenure) * 100) : 0;
-    const chosenW = /^w/i.test(g.chosen);
-    const chosenA = /^a/i.test(g.chosen);
+    const [showPays, setShowPays] = useState(false);
     const tone: Tone = g.redeemed ? "good" : g.active ? undefined : "warn";
     return (
         <Card>
             <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                    <p className="text-sm font-semibold text-terminal-text">{g.name}<Flag on={g.flag} /></p>
-                    <p className="text-xs text-terminal-muted">
-                        {[g.id, g.jeweller, g.purpose].filter(Boolean).join(" · ")}
-                    </p>
-                </div>
+                <p className="text-sm font-semibold text-terminal-text">{g.name}</p>
                 <Chip tone={tone}>{g.status}</Chip>
             </div>
-            <p className="mt-1 text-xs text-terminal-muted">
-                {money(g.monthly)} a month · {g.paidCount} of {g.tenure} paid
-                {g.joined && ` · joined ${fmtDate(g.joined)}`}{g.matures && ` · matures ${fmtDate(g.matures)}`}
-                {g.redeemedOn && ` · redeemed ${fmtDate(g.redeemedOn)}`}
+            <p className="mt-0.5 text-xs text-terminal-muted">
+                {money(g.paid)} paid of {money(g.finalAmount)} · {grams(g.gold)} so far
+                {g.finalGold !== g.gold && `, about ${grams(g.finalGold)} at the end`}
+                {g.redeemedOn ? ` · redeemed ${fmtDate(g.redeemedOn)}` : g.matures && ` · ${g.active ? "matures" : "matured"} ${fmtDate(g.matures)}`}
             </p>
-            <Bar pct={pct} />
-            <div className="grid grid-cols-2 gap-x-3 sm:grid-cols-4">
-                <Row title="Paid" sub={`of ${money(g.planned)}`} right={money(g.paid)} />
-                <Row title="Left" sub={`${g.left} instalment(s)`} right={money(g.remaining)} tone={g.remaining ? "warn" : "good"} />
-                <Row title="Gold so far" sub={g.avgRate ? `avg ${money(g.avgRate)}/g` : undefined} right={grams(g.weight)} />
-                <Row title="Est. at maturity" sub={g.estWeight !== g.weight ? "estimate" : undefined} right={grams(g.estWeight)} />
+            <div className="mt-3 grid grid-cols-2 gap-2">
+                <OptionBox title="By weight" option={g.byWeight} best={g.better === "Weight"} chosen={/^w/i.test(g.chosen)} />
+                <OptionBox title="By amount" option={g.byAmount} best={g.better === "Amount"} chosen={/^a/i.test(g.chosen)} />
             </div>
-
-            <p className="section-label mt-3">Redeem by weight or by amount</p>
-            <div className="mt-1 grid gap-2 sm:grid-cols-2">
-                <OptionBox title="Weight option" value={g.byWeight.value} chain={g.byWeight.chain}
-                    best={g.better === "Weight"} chosen={chosenW}
-                    extra={g.byWeight.extraForSameWeight > 0
-                        ? <>A {grams(g.estWeight)} chain needs about {money(g.byWeight.extraForSameWeight)} extra cash</>
-                        : undefined} />
-                <OptionBox title="Amount option" value={g.byAmount.value} chain={g.byAmount.chain}
-                    best={g.better === "Amount"} chosen={chosenA} />
-            </div>
-            <p className="mt-2 text-xs text-terminal-muted">
-                {g.better ? <>Better now: <span className="text-bb-green">{g.better.toLowerCase()} option</span>, worth {money(g.betterValue)}. </> : null}
-                {g.breakEven > 0 && <>The weight option wins when the 22K rate is above {money(g.breakEven)}/g; below that the amount option wins.</>}
-            </p>
-            {(g.chosen || g.chosenValue > 0) && (
-                <p className="mt-1 text-xs text-terminal-muted">
-                    Counted in the purchase as: {g.chosen || "the better option"} · {money(g.chosenValue)}{!g.include && " (not included in the purchase)"}
-                </p>
+            {g.breakEven > 0 && (
+                <p className="mt-2 text-xs text-terminal-muted">By weight wins when the 22K rate is above {money(g.breakEven)}/g.</p>
             )}
-            {(g.settleWeight > 0 || g.settleAmount > 0) && (
-                <p className="mt-1 text-xs text-terminal-muted">Settled: {g.settleWeight > 0 && grams(g.settleWeight)} {g.settleAmount > 0 && money(g.settleAmount)}</p>
-            )}
-
-            <p className="section-label mt-3">Payments</p>
-            {g.payments.length ? g.payments.map((p) => (
-                <Row key={p.id || p.no}
-                    title={`#${p.no}${p.covered > 1 ? ` (${p.covered} instalments)` : ""}`}
-                    sub={<>{p.date ? fmtDate(p.date) : p.paid ? "No date" : "Not paid yet"}{p.rate > 0 && ` · ${money(p.rate)}/g`}{p.weight > 0 && ` · ${grams(p.weight)}`}<Flag on={p.flag} /></>}
-                    right={<>{money(p.amount)}<div><Chip tone={p.paid ? "good" : undefined}>{p.status}</Chip></div></>} />
-            )) : <Empty text="No payments for this scheme on the Gold Scheme Payments tab." />}
+            {g.notes && <p className="mt-1 text-xs text-terminal-muted">{g.notes}</p>}
+            {!g.use && <p className="mt-1 text-xs text-bb-amber">Not counted in the purchase.</p>}
             {g.payments.length > 0 && (
-                <p className="mt-1 text-xs text-terminal-muted">
-                    Payments tab: {money(g.paymentsPaid)} paid, {grams(g.paymentsWeight)}{g.upcoming > 0 && `, ${g.upcoming} instalment(s) to come`}
-                    {Math.round(g.paymentsPaid) !== Math.round(g.paid) && <span className="text-bb-amber"> · differs from Paid To Date on the scheme row</span>}
-                </p>
+                <>
+                    <button type="button" className="mt-2 text-xs text-bb-orange" onClick={() => setShowPays((x) => !x)}>
+                        {showPays ? "Hide payments" : `Show payments (${g.payments.length}${g.upcoming ? `, ${g.upcoming} to come` : ""})`}
+                        {g.paymentFlags > 0 && <span className="ml-1 text-bb-amber">· {g.paymentFlags} to check</span>}
+                    </button>
+                    {showPays && g.payments.map((p) => (
+                        <Row key={p.id || p.no}
+                            title={`#${p.no}${p.covered > 1 ? ` (${p.covered} instalments)` : ""}`}
+                            sub={<>{p.date ? fmtDate(p.date) : p.paid ? "No date" : "Not paid yet"}{p.rate > 0 && ` · ${money(p.rate)}/g`}{p.weight > 0 && ` · ${grams(p.weight)}`}{p.flag && p.checkNote && <span className="text-bb-amber"> · {p.checkNote}</span>}</>}
+                            right={<>{money(p.amount)}<div><Chip tone={p.paid ? "good" : undefined}>{p.status}</Chip></div></>} />
+                    ))}
+                </>
             )}
-            {g.notes && <p className="mt-2 text-xs text-terminal-muted">{g.notes}</p>}
-            {g.flag && g.checkNote && <p className="mt-1 text-xs text-bb-amber">To check: {g.checkNote}</p>}
         </Card>
     );
 }
 
-function GoldCalc({ lines }: { lines: GoldCalcLine[] }) {
+function GoldAnswer({ lines }: { lines: GoldCalcLine[] }) {
     const [showAll, setShowAll] = useState(false);
     const L = (label: string) => calcLine(lines, label);
     const V = (label: string) => calcValue(L(label));
-    const rec = L(CALC.recommendation);
-    const within = V(CALC.withinBudget);
-    const sections = useMemo(() => Array.from(new Set(lines.map((l) => l.section))), [lines]);
-    if (!lines.length) return <Card title="Gold calculator"><Empty text="No Gold Calculator tab in the Sheet." /></Card>;
+    const within = V(CALC.within);
+    const rest = lines.filter((l) => !isCheck(l));
+    const sections = Array.from(new Set(rest.map((l) => l.section)));
     return (
-        <Card title="Gold calculator">
+        <Card title="If you buy the chain now">
             <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-                <Kpi label="Best option" value={V(CALC.bestOption)} hint={`${V(CALC.bestValue)} · ${V(CALC.goldGrams)} of 22K`} />
-                <Kpi label="Heaviest chain in budget" value={V(CALC.maxChain)} hint={`at ${V(CALC.perGram)} per gram`} />
-                <Kpi label="Chain cost" value={V(CALC.totalCost)} hint={`for a ${V(CALC.chainWeight)} chain`} />
-                <Kpi label="Extra cash" value={V(CALC.extraCash)} hint={`budget ${V(CALC.budget)} · within: ${within}`}
+                <Kpi label="Best way" value={V(CALC.bestOption)} hint={`${V(CALC.valueUsed)} from the schemes`} />
+                <Kpi label="Heaviest chain in budget" value={V(CALC.maxChain)} />
+                <Kpi label="Chain cost" value={V(CALC.totalCost)} hint={`for ${V(CALC.chainWeight)}`} />
+                <Kpi label="Extra cash" value={V(CALC.extraCash)} hint={`budget ${V(CALC.budget)}`}
                     tone={/^y/i.test(within) ? "good" : /^n/i.test(within) ? "bad" : undefined} />
             </div>
-            <p className="section-label mt-3">All schemes together</p>
-            {CALC_WAYS.filter((w) => L(w.value)).map((w) => (
-                <Row key={w.name} title={w.name} sub={`Covers a chain of ${V(w.chain)}`} right={V(w.value)} />
-            ))}
-            <p className="section-label mt-3">Rates and rules used</p>
-            <Row title="Purchase date" right={V(CALC.purchaseDate)} />
-            <Row title="22K rate: purchase day / today" right={`${V(CALC.purchaseRate)} / ${V(CALC.todayRate)}`} />
-            <Row title="One purchase for all schemes?" right={V(CALC.sameDayRule)} tone={/confirm/i.test(V(CALC.sameDayRule)) ? "warn" : undefined} />
-            <Row title="Weight or amount per scheme?" right={V(CALC.perSchemeRule)} tone={/confirm/i.test(V(CALC.perSchemeRule)) ? "warn" : undefined} />
-            {rec && <p className="mt-3 rounded-md bg-terminal-bg p-3 text-xs text-terminal-text">{calcValue(rec)}</p>}
-            <button type="button" className="btn-ghost mt-3 w-full" onClick={() => setShowAll((x) => !x)}>
-                {showAll ? "Hide all calculator rows" : "Show all calculator rows"}
+            {L(CALC.recommendation) && <p className="mt-3 rounded-md bg-terminal-bg p-3 text-sm text-terminal-text">{V(CALC.recommendation)}</p>}
+            <div className="mt-2">
+                {CALC_WAYS.filter((w) => L(w)).map((w) => (
+                    <Row key={w} title={w.replace(/\s*\(₹\)\s*$/, "")} right={V(w)} />
+                ))}
+            </div>
+            <p className="mt-2 text-xs text-terminal-muted">
+                22K rate {V(CALC.rate)}{L(CALC.rateSource) && ` (${V(CALC.rateSource)})`} · purchase {V(CALC.purchaseDate)}
+                {L(CALC.perScheme) && ` · separate choice per scheme: ${V(CALC.perScheme)}`}
+            </p>
+            <button type="button" className="mt-2 text-xs text-bb-orange" onClick={() => setShowAll((x) => !x)}>
+                {showAll ? "Hide calculator rows" : "Show all calculator rows"}
             </button>
             {showAll && sections.map((sec) => (
                 <div key={sec || "top"} className="mt-2">
                     {sec && <p className="section-label">{sec}</p>}
-                    {lines.filter((l) => l.section === sec).map((l) => (
-                        <Row key={l.label} title={l.label} sub={l.note || undefined} right={calcValue(l)} />
-                    ))}
+                    {rest.filter((l) => l.section === sec).map((l) => <Row key={l.label} title={l.label} right={calcValue(l)} />)}
                 </div>
+            ))}
+        </Card>
+    );
+}
+
+function GoldChecklist({ lines }: { lines: GoldCalcLine[] }) {
+    const items = lines.filter(isCheck);
+    if (!items.length) return null;
+    const open = items.filter((l) => /^open/i.test(String(l.value))).length;
+    const title = items[0].section || "Checklist";
+    return (
+        <Card title={`${title} · ${open} open`}>
+            {items.map((l) => (
+                <Row key={l.label} title={l.label}
+                    right={<Chip tone={/^done/i.test(String(l.value)) ? "good" : "warn"}>{String(l.value)}</Chip>} />
             ))}
         </Card>
     );
@@ -556,28 +525,22 @@ function GoldCalc({ lines }: { lines: GoldCalcLine[] }) {
 function Gold({ R }: { R: FinanceSummary }) {
     const open = R.gold.filter((g) => !g.redeemed);
     const redeemed = R.gold.filter((g) => g.redeemed);
-    const active = R.gold.filter((g) => g.active).length;
     return (
         <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-                <Kpi label="Schemes" value={`${active} active · ${open.length - active} matured`} hint={redeemed.length ? `${redeemed.length} redeemed` : undefined} />
-                <Kpi label="Paid in" value={money(R.goldPaid)} hint={`${money(R.goldRemaining)} left to pay`} />
-                <Kpi label="Gold so far" value={grams(R.goldWeight)} hint={`about ${grams(R.goldEstWeight)} at maturity`} />
-                <Kpi label="Monthly now" value={money(R.goldMonthly)} hint="Active schemes with instalments left" />
-            </div>
-            <GoldCalc lines={R.goldCalc} />
             {open.length ? (
-                <div className="grid gap-3 xl:grid-cols-2">
+                <div className="grid gap-3 lg:grid-cols-2">
                     {open.map((g) => <GoldSchemeCard key={g.id || g.name} g={g} />)}
                 </div>
             ) : <Card><Empty text="No gold schemes. Add one row per scheme on the Gold Schemes tab." /></Card>}
+            {R.goldCalc.length > 0 && <GoldAnswer lines={R.goldCalc} />}
+            <GoldChecklist lines={R.goldCalc} />
             {redeemed.length > 0 && (
-                <>
-                    <p className="section-label">Redeemed</p>
-                    <div className="grid gap-3 xl:grid-cols-2">
-                        {redeemed.map((g) => <GoldSchemeCard key={g.id || g.name} g={g} />)}
-                    </div>
-                </>
+                <Card title="Redeemed">
+                    {redeemed.map((g) => (
+                        <Row key={g.id || g.name} title={g.name} sub={g.redeemedOn ? fmtDate(g.redeemedOn) : undefined}
+                            right={g.chosen ? `${g.chosen}` : g.better} />
+                    ))}
+                </Card>
             )}
         </div>
     );
