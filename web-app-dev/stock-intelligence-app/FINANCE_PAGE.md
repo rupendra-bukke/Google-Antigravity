@@ -16,7 +16,7 @@ Seven tabs:
 
 | Tab | What you see |
 |-----|--------------|
-| **Overview** | Headline numbers (monthly outflow, still to pay, overdue, open questions), a monthly split bar (EMIs, insurance, chits, loan interest), and a balance line |
+| **Overview** | Headline numbers (monthly outflow, still to pay, overdue, open questions), a short gold summary (schemes, paid so far, gold so far, best way and chain within budget from the Gold Calculator, with a link to the Gold tab), a monthly split bar (EMIs, insurance, chits, loan interest), and a balance line |
 | **EMI & Loans** | Every EMI and insurance with monthly amount, last EMI date and EMIs left. Loans with principal repaid, interest paid and what is still outstanding |
 | **Chits** | Each chit set with instalments paid, overdue and upcoming, closed sets, and what is still to pay month by month |
 | **School** | Total fees, paid, still to pay, and money paid to the school but not yet split between the children. Fees per child with status (Paid, Partial, Due). Every lump-sum payment to the school, grouped by academic year |

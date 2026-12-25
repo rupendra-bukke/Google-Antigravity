@@ -131,7 +131,30 @@ function BalanceLine({ points }: { points: LedgerEntry[] }) {
     );
 }
 
-function Overview({ R }: { R: FinanceSummary }) {
+/** Short gold summary for the Overview tab. Detail lives on the Gold tab. */
+function GoldOverview({ R, onOpen }: { R: FinanceSummary; onOpen: () => void }) {
+    if (!R.gold.length && !R.goldCalc.length) return null;
+    const open = R.gold.filter((g) => !g.redeemed);
+    const active = open.filter((g) => g.active).length;
+    const paid = open.reduce((a, g) => a + g.paid, 0);
+    const gold = open.reduce((a, g) => a + g.gold, 0);
+    const V = (label: string) => calcValue(calcLine(R.goldCalc, label));
+    const within = V(CALC.within);
+    return (
+        <Card title="Gold schemes">
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                <Kpi label="Schemes" value={`${active} active · ${open.length - active} matured`} />
+                <Kpi label="Paid so far" value={money(paid)} hint={`${grams(gold)} of gold so far`} />
+                <Kpi label="Best way" value={V(CALC.bestOption)} hint={`${V(CALC.valueUsed)} from the schemes`} />
+                <Kpi label="Chain within budget" value={V(CALC.maxChain)} hint={`extra cash ${V(CALC.extraCash)}`}
+                    tone={/^y/i.test(within) ? "good" : /^n/i.test(within) ? "bad" : undefined} />
+            </div>
+            <button type="button" className="mt-2 text-xs text-bb-orange" onClick={onOpen}>Open the Gold tab for each scheme</button>
+        </Card>
+    );
+}
+
+function Overview({ R, onOpenGold }: { R: FinanceSummary; onOpenGold: () => void }) {
     const parts = [
         { label: "EMIs", value: R.emiMonthly, color: "bg-bb-orange" },
         { label: "Insurance", value: R.insuranceMonthly, color: "bg-bb-green" },
@@ -164,6 +187,7 @@ function Overview({ R }: { R: FinanceSummary }) {
                     )) : <Empty text="Nothing with a date in the next 30 days." />}
                 </Card>
             </div>
+            <GoldOverview R={R} onOpen={onOpenGold} />
             <Card title="Where the monthly money goes">
                 <div className="mb-3 flex h-3 overflow-hidden rounded-full bg-terminal-bg">
                     {parts.map((p) => (
@@ -924,7 +948,7 @@ export default function FinancePage() {
                         <div className="glass-card p-6 text-center text-sm text-terminal-muted">Loading your finance data...</div>
                     )}
 
-                    {R && tab === "overview" && <Overview R={R} />}
+                    {R && tab === "overview" && <Overview R={R} onOpenGold={() => setTab("gold")} />}
                     {R && tab === "emi" && <EmiLoans R={R} />}
                     {R && tab === "chits" && <Chits R={R} />}
                     {R && tab === "school" && <School R={R} />}
