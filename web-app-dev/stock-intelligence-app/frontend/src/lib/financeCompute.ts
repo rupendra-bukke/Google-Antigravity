@@ -25,6 +25,9 @@ export interface FinanceData {
     debts?: FinanceRow[];
     family?: FinanceRow[];
     toCheck?: FinanceRow[];
+    goldSchemes?: FinanceRow[];
+    goldPayments?: FinanceRow[];
+    goldCalc?: FinanceRow[];
 }
 
 export interface DueItem { kind: "Chit" | "School"; what: string; date: string; amount: number }
@@ -79,6 +82,29 @@ export interface CheckItem {
     id: string; sheet: string; row: string; field: string; value: string; question: string; answer: string; status: string;
 }
 
+
+/** One instalment row (or a combined row) on the Gold Scheme Payments tab. */
+export interface GoldPayment {
+    id: string; schemeId: string; no: string; covered: number; date: string; rate: number; amount: number;
+    weight: number; status: string; paid: boolean; notes: string; flag: boolean; checkNote: string;
+}
+/** One way to redeem a scheme: how much chain it covers and what it is worth. */
+export interface GoldOption { chain: number; value: number }
+/** One gold scheme (Gold Schemes tab), with both redemption options side by side. */
+export interface GoldScheme {
+    id: string; name: string; start: string; matures: string; monthly: number; months: number;
+    paid: number; gold: number; status: string; active: boolean; redeemed: boolean;
+    finalAmount: number; finalGold: number;
+    /** Grams the final amount buys at the day's 22K rate (Sheet formula). 0 when the column is missing. */
+    amountBuys: number;
+    byWeight: GoldOption; byAmount: GoldOption;
+    better: "Weight" | "Amount" | ""; breakEven: number;
+    use: boolean; chosen: string; redeemedOn: string; notes: string;
+    payments: GoldPayment[]; upcoming: number; paymentFlags: number;
+}
+/** One label/value line of the Gold Calculator tab (columns A and B), in Sheet order. */
+export interface GoldCalcLine { section: string; label: string; value: unknown }
+
 export interface FinanceSummary {
     today: string;
     overdue: DueItem[];
@@ -96,6 +122,7 @@ export interface FinanceSummary {
     family: FamilyEntry[]; familyDue: number; familyReceived: number; familyRemaining: number;
     debts: Debt[]; debtsOpen: number;
     checks: CheckItem[]; checksOpen: number;
+    gold: GoldScheme[]; goldCalc: GoldCalcLine[];
     monthlyOutflow: number; stillToPay: number; overdueAmount: number; flagTotal: number;
 }
 
@@ -390,6 +417,64 @@ export function computeFinance(data: FinanceData): FinanceSummary {
     }));
     const checksOpen = checks.filter((c) => !/^(done|closed|resolved|fixed)/.test(low(c.status))).length;
 
+
+    // Gold schemes: one row per scheme, any number. Both redemption options
+    // come from the Sheet's formulas; if a cell is empty we work it out.
+    const gp = data.goldPayments ?? [];
+    countFlags("Gold Schemes", data.goldSchemes ?? []);
+    countFlags("Gold Scheme Payments", gp);
+    const goldPayments: GoldPayment[] = gp.map((r) => {
+        const status = str(get(r, "Status")) || "Paid";
+        return {
+            id: str(get(r, "Payment ID")), schemeId: str(get(r, "Scheme ID")), no: str(get(r, "Instalment No")),
+            covered: num(get(r, "Instalments Covered")) || 1, date: isoDate(get(r, "Paid Date")),
+            rate: num(get(r, "Gold Rate (₹/g)")), amount: num(get(r, "Amount")), weight: num(get(r, "Weight (g)")),
+            status, paid: /^paid/.test(low(status)), notes: str(get(r, "Notes")),
+            flag: yes(get(r, "Needs Check")), checkNote: str(get(r, "Check Note")),
+        };
+    });
+    const gold: GoldScheme[] = (data.goldSchemes ?? []).map((r) => {
+        const id = str(get(r, "Scheme ID"));
+        const pays = goldPayments.filter((p) => p.schemeId === id);
+        const monthly = num(get(r, "Monthly"));
+        const months = num(get(r, "Months"));
+        const goldSoFar = num(get(r, "Gold So Far (g)"));
+        const finalAmount = num(get(r, "Final Amount")) || monthly * months;
+        const finalGold = num(get(r, "Final Gold (g)")) || goldSoFar;
+        const status = str(get(r, "Status")) || "Active";
+        const byWeight = { chain: num(get(r, "By Weight: Chain (g)")), value: num(get(r, "By Weight: Value")) };
+        const byAmount = { chain: num(get(r, "By Amount: Chain (g)")), value: num(get(r, "By Amount: Value")) || finalAmount };
+        const betterText = low(get(r, "Better Option"));
+        const better: GoldScheme["better"] = betterText.startsWith("w") ? "Weight" : betterText.startsWith("a") ? "Amount"
+            : byWeight.value || byAmount.value ? (byWeight.value > byAmount.value ? "Weight" : "Amount") : "";
+        return {
+            id, name: str(get(r, "Scheme")) || id, start: isoDate(get(r, "Start Date")), matures: isoDate(get(r, "Maturity Date")),
+            monthly, months, paid: num(get(r, "Paid So Far")), gold: goldSoFar, status,
+            active: low(status) === "active", redeemed: low(status) === "redeemed",
+            finalAmount, finalGold, amountBuys: num(get(r, "Amount Buys (g)")), byWeight, byAmount, better,
+            // The weight option is worth more once the 22K rate is above this.
+            breakEven: finalGold ? byAmount.value / finalGold : 0,
+            use: yes(get(r, "Use In Purchase")), chosen: str(get(r, "Chosen Option")),
+            redeemedOn: isoDate(get(r, "Redeemed Date")), notes: str(get(r, "Notes")),
+            payments: pays, upcoming: pays.filter((p) => !p.paid).reduce((n, p) => n + p.covered, 0),
+            paymentFlags: pays.filter((p) => p.flag).length,
+        };
+    });
+    // Gold Calculator: label in column A, value in column B. A label with no
+    // small letters and no number next to it starts a section (INPUTS, ANSWER).
+    const goldCalc: GoldCalcLine[] = [];
+    let section = "";
+    for (const r of data.goldCalc ?? []) {
+        const label = str(get(r, "Item"));
+        const value = get(r, "Value");
+        if (!label) continue;
+        if (!/[a-z]/.test(label) && /[A-Z]/.test(label) && typeof value !== "number") {
+            section = label;
+            continue;
+        }
+        goldCalc.push({ section, label, value });
+    }
+
     overdue.sort((a, b) => a.date.localeCompare(b.date));
     dueSoon.sort((a, b) => a.date.localeCompare(b.date));
 
@@ -404,9 +489,22 @@ export function computeFinance(data: FinanceData): FinanceSummary {
         family, familyDue, familyReceived, familyRemaining: familyDue - familyReceived,
         debts, debtsOpen,
         checks, checksOpen,
+        gold, goldCalc,
         monthlyOutflow: emiMonthly + insuranceMonthly + chitMonthly + loanInterestMonthly,
         stillToPay: chitRemaining + loanOutstanding + schoolStillToPay,
         overdueAmount: sum(overdue, (x) => x.amount),
         flagTotal: Object.values(needsCheck).reduce((a, n) => a + n, 0),
     };
+}
+
+/** Find a Gold Calculator line by its label, ignoring case, spaces and ₹. */
+export function calcLine(lines: GoldCalcLine[], label: string): GoldCalcLine | undefined {
+    const n = norm(label);
+    return lines.find((l) => norm(l.label) === n);
+}
+
+/** Sheets date serial (days since 1899-12-30) as yyyy-mm-dd. */
+export function serialToIso(n: number): string {
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000);
+    return d.toISOString().slice(0, 10);
 }

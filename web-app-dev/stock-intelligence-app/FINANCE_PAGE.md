@@ -4,7 +4,7 @@ Use this when you want to understand, set up, use, change or fix the **Finance**
 
 The Finance page shows your personal finance dashboard inside the same app, under **Finance** in the left menu. The data stays in your private Google Sheet. The app only reads it.
 
-Last updated: 2026-12-13
+Last updated: 2026-12-25
 
 > This repo is public. Never put finance data, amounts, the Sheet ID, email addresses, the service account email or key contents in this file or anywhere in the repo. They live only in Render settings and in your Google account.
 
@@ -12,15 +12,16 @@ Last updated: 2026-12-13
 
 ## 1) What the page shows
 
-Six tabs:
+Seven tabs:
 
 | Tab | What you see |
 |-----|--------------|
-| **Overview** | Headline numbers (monthly outflow, still to pay, overdue, open questions), a monthly split bar (EMIs, insurance, chits, loan interest), and a balance line |
+| **Overview** | Headline numbers (monthly outflow, still to pay, overdue, open questions), a short gold summary (schemes, paid so far, gold so far, best way and chain within budget from the Gold Calculator, with a link to the Gold tab), a monthly split bar (EMIs, insurance, chits, loan interest), and a balance line |
 | **EMI & Loans** | Every EMI and insurance with monthly amount, last EMI date and EMIs left. Loans with principal repaid, interest paid and what is still outstanding |
 | **Chits** | Each chit set with instalments paid, overdue and upcoming, closed sets, and what is still to pay month by month |
 | **School** | Total fees, paid, still to pay, and money paid to the school but not yet split between the children. Fees per child with status (Paid, Partial, Due). Every lump-sum payment to the school, grouped by academic year |
 | **People** | Friend ledger with a running balance per person and what the balance means, family entries grouped as owed, received and kept separate, and debt settlements |
+| **Gold** | Gold savings schemes, kept simple. One card per scheme with **by weight** and **by amount** side by side (chain grams each covers and what it is worth), which is better, a grams check (its own gold vs the grams its amount buys at the day's rate), and the 22K rate where by weight starts to win. Payments open under each card. Then "If you buy the chain now" from the Gold Calculator (best way, heaviest chain in budget, chain cost, extra cash, recommendation, each way of redeeming all schemes together), and the calculator's Open / Done checklist |
 | **To Check** | Open questions from the Sheet's To Check tab, with the value the Sheet has now |
 
 Top right: **Refresh** reads the Sheet again straight away. **Change PIN** changes your PIN. **Lock** locks the page now.
@@ -60,7 +61,7 @@ Vercel frontend  ── /finance page
    │  authedFetch sends your Supabase token
    │  financeCompute.ts turns rows into totals, due dates and flags
    ▼
-Six tabs on screen
+Seven tabs on screen
 ```
 
 Key points:
@@ -69,7 +70,7 @@ Key points:
 - **One call per read.** All tabs come back in one `values:batchGet` request, so a page load costs one Google API call.
 - **60-second cache.** The backend reuses the last read for 60 seconds. **Refresh** skips the cache (`?refresh=true`).
 - **No browser caching.** The route sends `Cache-Control: no-store`, so finance data is not kept by the browser.
-- **Dates.** The backend asks Google for raw values. Any number in a column whose header contains "date" is turned into `yyyy-mm-dd`.
+- **Dates.** The backend asks Google for raw values. Any number in a column whose header contains "date" is turned into `yyyy-mm-dd`. Amount columns such as `Paid To Date (₹)` (header has "to date" or ₹) stay numbers.
 - **Rows.** Row 1 of each tab is the header row. A row with an empty first cell is skipped.
 - **Times** shown on the page ("updated at") are in IST.
 - **PIN lock.** You set the PIN in the app. The backend keeps only a PBKDF2 hash of it, in Upstash Redis under the key `finance:pin_hash` (the same Redis the checkpoints use; one PIN for dev and prod when they share a Redis). `FINANCE_PIN_HASH` on Render, if set, wins over it. If Redis can't be reached, Finance stays locked and no PIN can be set. `/unlock` checks the PIN and returns a token signed with a random key that lives only in the running server. A deploy, a restart or Render waking from sleep makes a new key, so you just enter the PIN again. Wrong-PIN counts are kept in memory too.
@@ -78,7 +79,7 @@ Key points:
 
 | File | Role |
 |------|------|
-| `backend/services/finance_sheet.py` | Tab list (`TABS`), Google sign-in with the service account, one-call read, 60s cache, date conversion |
+| `backend/services/finance_sheet.py` | Tab list (`TABS`, `OPTIONAL_TABS`), Google sign-in with the service account, one-call read, missing optional tabs, 60s cache, date conversion |
 | `backend/routers/finance.py` | Routes `access`, `unlock`, `lock`, `data` |
 | `backend/services/finance_lock.py` | Set, check and change the PIN, unlock tokens, 5-tries limit, lock now |
 | `backend/services/finance_pin_store.py` | Keeps the PIN hash in Upstash Redis; `FINANCE_PIN_RESET` picks a fresh key |
@@ -87,7 +88,7 @@ Key points:
 | `backend/config.py` | Reads the `FINANCE_*` / `GOOGLE_*` settings |
 | `backend/requirements.txt` | Adds `google-auth` and `requests` |
 | `frontend/src/lib/financeCompute.ts` | All the maths: totals, overdue, due in the next 30 days, running balances, flags |
-| `frontend/src/app/finance/page.tsx` | The page, the Set / Enter / Change PIN screens, auto-lock, and the six tabs |
+| `frontend/src/app/finance/page.tsx` | The page, the Set / Enter / Change PIN screens, auto-lock, and the seven tabs (Gold: `Gold`, `GoldSchemeCard`, `GoldAnswer`, `GoldChecklist`) |
 | `frontend/src/lib/financeAccess.ts` | Asks `/access` once per login, so the menu knows whether to show Finance |
 | `frontend/src/app/components/Sidebar.tsx` + `NavIcons.tsx` | The **Finance** menu item (owner only) and wallet icon |
 
@@ -191,10 +192,13 @@ Header matching is forgiving: case, spaces, punctuation and the ₹ sign are ign
 | `debts` | `Debt Settlements` |
 | `family` | `Phupa` (shown on the page as "Family") |
 | `toCheck` | `To Check` |
+| `goldSchemes` | `Gold Schemes` (optional) |
+| `goldPayments` | `Gold Scheme Payments` (optional) |
+| `goldCalc` | `Gold Calculator` (optional) |
 
 **Renaming or deleting any of these tabs breaks the whole read** (Google rejects the one combined request). Rename it back, or change `TABS` in `finance_sheet.py`.
 
-The one exception is `School Payments`, listed in `OPTIONAL_TABS`. If it is missing, the backend reads the other tabs again without it, and the page shows a "Missing tabs" note instead of failing.
+The exceptions are the tabs listed in `OPTIONAL_TABS`: `School Payments` and the three Gold tabs. If one of them is missing, the backend looks up the Sheet's tab names (one small extra call, only when this happens), reads again without just the missing ones, and the page shows a "Missing tabs" note instead of failing.
 
 ### Columns the page reads
 
@@ -211,6 +215,11 @@ The one exception is `School Payments`, listed in `OPTIONAL_TABS`. If it is miss
 | Phupa (Family) | Entry ID, Date, Description / Category, Amount Due, Amount Received, Needs Check |
 | Debt Settlements | Debt ID, Bank / Lender, Liability Type, Settlement Amount, Paid Amount, Settlement Date, Payment Status, Closure Status, No-Dues Status, Needs Check |
 | To Check | Check ID, Sheet, Row ID, Field, Value Now (best guess), Question, Your Answer, Status |
+| Gold Schemes | Scheme ID, Scheme, Start Date, Maturity Date, Monthly, Months, Paid So Far, Gold So Far (g), Status, Final Amount, Final Gold (g), Amount Buys (g), By Weight: Chain (g), By Weight: Value, By Amount: Chain (g), By Amount: Value, Better Option, Use In Purchase, Chosen Option, Redeemed Date, Notes |
+| Gold Scheme Payments | Payment ID, Scheme ID, Instalment No, Instalments Covered, Paid Date, Gold Rate (₹/g), Amount, Weight (g), Status, Notes, Needs Check, Check Note |
+| Gold Calculator | Item, Value (columns A and B, one label per row, see below). The scheme table from column D is not read; the page takes those numbers from Gold Schemes. `Gold Helper` is not read |
+
+Headers with a unit, like `Gold So Far (g)` or `Gold Rate (₹/g)`, must keep the `(g)` part (only `₹` is ignored when matching).
 
 A missing column does not crash the page. Its value is read as empty or 0, so totals can quietly go wrong. Check the numbers after renaming a header.
 
@@ -232,6 +241,9 @@ A missing column does not crash the page. Its value is read as empty or 0, so to
 | School Fees → Paid Amount | The school's split of your lump sums onto that fee row. Per child: paid = sum of these, remaining = Amount Due minus Paid Amount |
 | School Payments | One row per lump sum you paid the school. For each academic year that has payments here: not yet split = payments minus the Paid Amount on that year's fee rows. "Still to pay" for school = fee balances minus any not-yet-split money. Years with no payment rows are ignored. Negative means the school split more than the payments listed (a payment is missing from this tab) |
 | To Check → Status | Starts with Done, Closed, Resolved or Fixed = answered. Anything else (or empty) = open |
+| Gold Schemes | One row per scheme, any number. A new row shows as a new card with no code change. Status `Redeemed` moves the scheme to a short Redeemed list. Use In Purchase not Yes shows "Not counted in the purchase". Chain grams, values and Better Option come from the Sheet's formulas; if Better Option is empty, the higher value wins. The grams check compares Final Gold with Amount Buys (grams the final amount buys at the day's rate): more own gold means weight is better, otherwise amount. It is hidden if Amount Buys is empty. The break-even rate is By Amount: Value ÷ Final Gold |
+| Gold Scheme Payments | Linked to a scheme by Scheme ID, shown under "Show payments" on its card. Status starting with "Paid" counts as paid; anything else is still to come. One row may cover several instalments (Instalments Covered). Rows with Needs Check = Yes show their Check Note |
+| Gold Calculator | Read by the label in column A, not by cell address, so rows can move. A label with no small letters and no number next to it starts a section (INPUTS, ANSWER). Rows whose value is `Open` or `Done` make the checklist. The value's format comes from the label: `₹` money, `(%)` percent, `(g)` grams, "date" a date. The answer card looks for these labels: Best option, Scheme value used (₹), Max chain within budget (g), Total chain cost (₹), Chain weight (g), Extra cash needed (₹), Extra cash budget (₹), Within budget?, Recommendation, All by weight (₹), All by amount (₹), Best per scheme (₹), Your chosen options (₹), 22K rate (₹/g), Rate source, Purchase date, Separate choice per scheme allowed?. Renaming one shows "-" there; "Show all calculator rows" still lists every row |
 | Any "date" column | Use real Sheet dates, not text, so they convert cleanly |
 
 ### Safe vs needs a code change
