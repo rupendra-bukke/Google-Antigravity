@@ -71,8 +71,10 @@ FALLBACK_FEEDS: list[tuple[str, str]] = [
 
 HEADLINES_RULES = """EVIDENCE FOR THIS RUN
 Live web search is NOT available this run. Use ONLY the dated headlines below as evidence
-for "developments". Do not add developments that are not in this list. For each development,
-source_url must be copied exactly from its headline line, and date from its headline date.
+for "developments". Do not add developments that are not in this list. Each development is
+one specific headline: its title names the product, company, model or paper from that headline
+(not a broad theme). source_url must be copied exactly from its headline line, and date from
+its headline date.
 Headlines are short, so be careful with GA / PREVIEW labels: if the headline does not make
 it clear, use ANNOUNCED. Set period_note and evidence_note to say the report is based on
 news headlines, not full research. If the headlines are thin, prefer NO_CHANGE.
