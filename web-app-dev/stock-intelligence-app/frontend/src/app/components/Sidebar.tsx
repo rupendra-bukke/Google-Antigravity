@@ -25,7 +25,7 @@ const SYMBOL_META: Record<string, string> = {
 };
 
 const navItems = [
-    { label: "Dashboard", id: "dashboard" as const, path: "/", Icon: IconDashboard },
+    { label: "Trading Desk", id: "dashboard" as const, path: "/", Icon: IconDashboard },
     { label: "Watchlist", id: "watchlist" as const, path: "/watchlist", Icon: IconWatchlist },
     { label: "History", id: "history" as const, path: "/history", Icon: IconHistory },
     { label: "Data & AI Pulse", id: "pulse" as const, path: "/pulse", Icon: IconPulse },

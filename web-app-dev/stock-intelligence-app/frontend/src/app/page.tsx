@@ -266,9 +266,9 @@ export default function Dashboard() {
         <div className="page-shell">
 
             <PageHeader
-                module="Dashboard"
-                title="Market Dashboard"
-                description="NSE indices · live signals · checkpoint timeline"
+                module="Trading Desk"
+                title="NSE Index Trading Desk"
+                description="NIFTY 50, BANK NIFTY and SENSEX · live price, AI trade call, expiry plays, indicators and checkpoint timeline"
                 actions={<ISTClock embedded />}
             />
 
