@@ -13,13 +13,14 @@ on:
           - prod
           - both
       force:
-        description: Regenerate even if today's pulse exists
+        description: Regenerate even if this week's report exists
         required: true
         default: false
         type: boolean
 
   schedule:
-    # 02:30 UTC = 08:00 IST — daily Data & AI Pulse generation
+    # 02:30 UTC = 08:00 IST daily. The backend only calls Gemini when this
+    # week's Data & AI Pulse learning report is missing (normally Mondays).
     - cron: "30 2 * * *"
 
 permissions:
@@ -108,7 +109,7 @@ jobs:
                 -X POST "${url}" \
                 -H "X-Checkpoint-Cron-Secret: ${secret}" \
                 -H "Accept: application/json" \
-                --max-time 120 || true)
+                --max-time 300 || true)
 
               echo "[${label}] attempt ${attempt} -> HTTP ${http_code}"
               cat /tmp/career-pulse-response.json || true

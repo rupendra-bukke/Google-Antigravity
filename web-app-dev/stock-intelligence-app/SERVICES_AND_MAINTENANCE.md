@@ -49,7 +49,7 @@ If the diagram does not show, read it as: **you → Vercel (screens) → Render 
 
 **When nobody is using the app**
 
-- **GitHub Actions** jobs call Render at set times. That wakes Render and makes it save the checkpoint timeline, AI snapshots and the daily Data & AI Pulse into Upstash.
+- **GitHub Actions** jobs call Render at set times. That wakes Render and makes it save the checkpoint timeline, AI snapshots and the weekly Data & AI Pulse report into Upstash.
 - The **Keepalive** job (Mon/Wed/Fri) also touches Supabase and Upstash so they count as "in use".
 
 ---
@@ -159,7 +159,7 @@ The free-tier rules above come from each provider's own docs, checked on 2026-12
   | `stock-intelligence-keepalive.yml` | Mon, Wed, Fri ~09:45 | Wakes prod + dev Render, calls `/health/keepalive`, which pings Supabase and writes a small key in Upstash |
   | `stock-intelligence-checkpoint-capture.yml` | Weekdays, market hours | Wakes Render and saves the checkpoint timeline |
   | `stock-intelligence-ai-snapshot.yml` | Weekdays 10:00, 14:30, 15:30 | Saves AI snapshots |
-  | `stock-intelligence-career-pulse.yml` | Daily 08:00 | Refreshes Data & AI Pulse |
+  | `stock-intelligence-career-pulse.yml` | Daily 08:00 | Makes the weekly Data & AI Pulse learning report (skips once the week has one) |
   | `stock-intelligence-heartbeat.yml` | 1st of each month ~09:00 | Commits today's date to `.github/heartbeat.txt` on `main`, so the repo never goes 60 days without activity |
   | `stock-intelligence-ci.yml` | On push / pull request | Build and test checks |
 
@@ -179,7 +179,7 @@ These need no login, key or upkeep. If one is down, part of the data is just mis
 |--------|----------|
 | Yahoo Finance (through the `yfinance` Python library) | Prices and candles |
 | NSE and BSE websites | Expiry dates |
-| Google News RSS and Economic Times feeds | Headlines for the AI and Data & AI Pulse |
+| Google News RSS and Economic Times feeds | Headlines for the AI analysis (Data & AI Pulse uses Gemini Google Search grounding) |
 
 ---
 

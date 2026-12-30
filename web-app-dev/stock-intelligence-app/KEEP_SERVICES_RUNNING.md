@@ -44,7 +44,7 @@ These workflows live in `.github/workflows/`. Times below are **IST**.
 |----------|------|----------------|
 | `stock-intelligence-checkpoint-capture.yml` | Weekdays during market hours (about 09:17, 09:32, 10:02, 11:32, 13:02, 14:02, 15:02, 15:37 IST) | Wakes Render and saves the checkpoint timeline |
 | `stock-intelligence-ai-snapshot.yml` | Weekdays 10:00, 14:30, and 15:30 IST | Wakes Render and stores the AI snapshots |
-| `stock-intelligence-career-pulse.yml` | Every day 08:00 IST | Wakes Render and refreshes Data & AI Pulse |
+| `stock-intelligence-career-pulse.yml` | Every day 08:00 IST | Wakes Render and makes the weekly Data & AI Pulse learning report (no Gemini call once the week has one) |
 | `stock-intelligence-keepalive.yml` | **Monday, Wednesday, Friday at 09:45 IST** | Wakes **prod and dev** Render, calls Supabase Auth, and writes a small key in Upstash |
 | `stock-intelligence-heartbeat.yml` | 1st of each month, about 09:00 IST | Commits the date to `.github/heartbeat.txt` so GitHub never switches off the jobs above |
 
@@ -101,7 +101,7 @@ Also glance at these if the dashboard looks empty on a market day:
 - **Stock Intelligence AI Snapshot**
 - **Stock Intelligence Career Pulse**
 
-A red run means that job did not finish. The site can still open. The missing piece is whatever that job saves (timeline, AI text, or the daily pulse).
+A red run means that job did not finish. The site can still open. The missing piece is whatever that job saves (timeline, AI text, or the weekly Data & AI Pulse report).
 
 ---
 
