@@ -44,3 +44,14 @@ export function IconFinance({ className = "w-5 h-5" }: IconProps) {
         </svg>
     );
 }
+
+export function IconRadar({ className = "w-5 h-5" }: IconProps) {
+    return (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9 9 0 100-18 9 9 0 000 18z" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 16.5a4.5 4.5 0 100-9 4.5 4.5 0 000 9z" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 12l6.364-6.364" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 12h.01" />
+        </svg>
+    );
+}

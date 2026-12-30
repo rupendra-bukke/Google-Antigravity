@@ -26,7 +26,9 @@ from routers.checkpoints import (
 from routers.career_pulse import router as career_pulse_router
 from routers.learning_report import router as learning_report_router
 from routers.finance import router as finance_router
+from routers.tools_radar import router as tools_radar_router
 from services.learning_report import generate_learning_report, start_week_report_on_startup
+from services.tools_radar import run_tools_radar, start_from_cron as start_tools_radar_from_cron, start_on_startup as start_tools_radar_on_startup
 from services.market_data import is_nse_trading_day
 from services.keepalive import ping_supabase_auth, ping_upstash_redis
 from services.market_keepalive import (
@@ -167,6 +169,22 @@ for job_id, hour, minute in CAREER_PULSE_SCHEDULE:
     )
 
 
+async def _run_scheduled_tools_radar():
+    """Tools Radar: daily latest finds; weekly edition (Gemini) when this week's is missing."""
+    summary = await run_tools_radar(trigger="scheduler")
+    print(f"[TOOLS-RADAR] scheduler | status={summary.get('status')} week={summary.get('week')} reason={summary.get('reason', '')}")
+
+
+scheduler.add_job(
+    _run_scheduled_tools_radar,
+    CronTrigger(timezone=SCHEDULER_TZ, hour=9, minute=10),
+    id="tools_radar_daily",
+    replace_existing=True,
+    misfire_grace_time=3600,
+    coalesce=True,
+)
+
+
 async def _trigger_eod_analysis():
     """Run saved end-of-day next-day outlook at market close for dashboard symbols."""
     today_ist = datetime.now(IST).date()
@@ -243,6 +261,14 @@ async def _run_startup_career_pulse_backfill():
         print(f"[LEARNING-REPORT-BOOTSTRAP] failed: {exc}")
 
 
+async def _run_startup_tools_radar_backfill():
+    try:
+        summary = start_tools_radar_on_startup()
+        print(f"[TOOLS-RADAR-BOOTSTRAP] {summary}")
+    except Exception as exc:
+        print(f"[TOOLS-RADAR-BOOTSTRAP] failed: {exc}")
+
+
 async def _run_startup_ai_snapshot_backfill():
     try:
         summary = await ensure_missed_intraday_ai_snapshots()
@@ -267,6 +293,7 @@ async def lifespan(app: FastAPI):
         print("[SCHEDULER] market-hours keepalive off (MARKET_KEEPALIVE=off or no RENDER_EXTERNAL_URL)")
     await _run_startup_eod_backfill()
     await _run_startup_career_pulse_backfill()
+    await _run_startup_tools_radar_backfill()
     await _run_startup_ai_snapshot_backfill()
     yield
     scheduler.shutdown()
@@ -293,6 +320,7 @@ app.include_router(checkpoints_router)
 app.include_router(career_pulse_router)
 app.include_router(learning_report_router)
 app.include_router(finance_router)
+app.include_router(tools_radar_router)
 
 
 def _require_cron_secret(x_checkpoint_cron_secret: str | None) -> None:
@@ -363,6 +391,17 @@ async def career_pulse_cron_generate(
     learning strategy report (skips when this week's report already exists)."""
     _require_cron_secret(x_checkpoint_cron_secret)
     return await generate_learning_report(force=force, trigger="github-actions")
+
+
+@app.post("/api/v1/tools-radar/cron-generate", tags=["tools-radar"])
+async def tools_radar_cron_generate(
+    x_checkpoint_cron_secret: str | None = Header(default=None, alias="X-Checkpoint-Cron-Secret"),
+    force: bool = Query(default=False),
+):
+    """Secure endpoint for GitHub Actions. Starts the Tools Radar daily run in the
+    background (latest finds; weekly edition when missing) and returns at once."""
+    _require_cron_secret(x_checkpoint_cron_secret)
+    return start_tools_radar_from_cron(force=force)
 
 
 @app.get("/api/v1/ai-snapshot/cron-generate", tags=["ai-snapshot"])
