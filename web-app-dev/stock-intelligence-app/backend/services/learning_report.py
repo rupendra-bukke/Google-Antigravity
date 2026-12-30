@@ -523,6 +523,12 @@ async def _call_gemini_report(prompt: str, api_key: str, grounded: bool) -> tupl
                 cand = candidates[0]
                 parts = (cand.get("content") or {}).get("parts") or []
                 text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                usage = data.get("usageMetadata") or {}
+                logger.warning(
+                    "Learning report Gemini reply: model=%s grounded=%s finish=%s chars=%d tokens=%s",
+                    model, grounded, cand.get("finishReason"), len(text),
+                    {k: usage.get(k) for k in ("promptTokenCount", "candidatesTokenCount", "thoughtsTokenCount")},
+                )
                 if not text.strip():
                     raise RuntimeError(f"Gemini returned empty text (finish={cand.get('finishReason')})")
                 return text, cand.get("groundingMetadata") or {}, model
@@ -698,6 +704,10 @@ async def generate_learning_report(
             )
         parsed = _parse_json(raw_text)
         if not parsed:
+            logger.warning(
+                "Learning report JSON parse failed. start=%r end=%r",
+                raw_text[:300], raw_text[-300:],
+            )
             raise ValueError("Gemini reply was not valid JSON")
         report = sanitize_report(parsed, period_from)
         if not report["developments"] and not report["executive_summary"]:
