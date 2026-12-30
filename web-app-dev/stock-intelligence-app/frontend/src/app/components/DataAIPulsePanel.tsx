@@ -242,7 +242,13 @@ function DevelopmentCard({ dev, projectLabel }: { dev: Development; projectLabel
 
 // ── Main panel ─────────────────────────────────────────────────────────────
 
-export default function DataAIPulsePanel() {
+interface DataAIPulsePanelProps {
+    /** "card" is the compact panel; "page" is the full Data & AI Pulse page (two columns on wide screens). */
+    variant?: "card" | "page";
+}
+
+export default function DataAIPulsePanel({ variant = "card" }: DataAIPulsePanelProps) {
+    const isPage = variant === "page";
     const [data, setData] = useState<ReportResponse | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -332,13 +338,17 @@ export default function DataAIPulsePanel() {
         : [];
 
     return (
-        <section className="glass-card overflow-hidden border-t-2 border-t-bb-orange/60">
+        <section className={`glass-card overflow-hidden ${isPage ? "" : "border-t-2 border-t-bb-orange/60"}`}>
             {/* Header */}
             <div className="flex flex-wrap items-start justify-between gap-2 border-b border-terminal-border bg-terminal-bg/60 px-3 py-2">
                 <div>
-                    <p className="section-label">Data &amp; AI Pulse</p>
-                    <h2 className="text-sm font-semibold text-terminal-text mt-0.5">Weekly learning strategy check</h2>
-                    <p className="text-[10px] text-terminal-dim mt-0.5">
+                    {!isPage && (
+                        <>
+                            <p className="section-label">Data &amp; AI Pulse</p>
+                            <h2 className="text-sm font-semibold text-terminal-text mt-0.5">Weekly learning strategy check</h2>
+                        </>
+                    )}
+                    <p className={isPage ? "text-xs text-terminal-muted" : "text-[10px] text-terminal-dim mt-0.5"}>
                         {report
                             ? `${formatDay(report.period_from)} – ${formatDay(report.period_to)} · ${report.week}`
                             : "AI developments checked against your skills and roadmap"}
@@ -366,7 +376,7 @@ export default function DataAIPulsePanel() {
                 </div>
             </div>
 
-            <div className="px-3 py-3 space-y-3">
+            <div className={isPage ? "px-3 py-4 space-y-4 md:px-4" : "px-3 py-3 space-y-3"}>
                 {loading && !data && <p className="text-[11px] text-terminal-dim font-mono animate-pulse">Loading report…</p>}
                 {error && (
                     <p className="text-[11px] text-bb-red font-mono border border-bb-red/30 bg-bb-red/5 px-2 py-1">{error}</p>
@@ -385,7 +395,8 @@ export default function DataAIPulsePanel() {
                 )}
 
                 {report && decision && (
-                    <>
+                    <div className={isPage ? "grid gap-4 lg:grid-cols-2 lg:items-start" : "space-y-3"}>
+                        <div className="space-y-3">
                         {/* Final decision */}
                         <div className={`border px-3 py-2.5 ${decision.style}`}>
                             <p className="text-[9px] font-mono font-bold uppercase tracking-wider opacity-80">Final decision</p>
@@ -427,6 +438,8 @@ export default function DataAIPulsePanel() {
                             </div>
                         </div>
 
+                        </div>
+                        <div className="space-y-3">
                         {/* Top developments */}
                         <div>
                             <SectionTitle>Top developments ({report.developments.length})</SectionTitle>
@@ -555,7 +568,8 @@ export default function DataAIPulsePanel() {
                                 srcDoc={`<base target="_blank">${report.search_entry_point_html}`}
                             />
                         )}
-                    </>
+                        </div>
+                    </div>
                 )}
 
                 {refreshMsg && <p className="text-[11px] text-terminal-muted">{refreshMsg}</p>}
