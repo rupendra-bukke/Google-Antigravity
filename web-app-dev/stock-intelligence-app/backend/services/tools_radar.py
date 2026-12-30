@@ -67,7 +67,9 @@ LATEST_TTL_SECONDS = 60 * 60 * 24 * 60
 FINDS_TTL_SECONDS = 60 * 60 * 24 * 3
 SHOWN_TTL_SECONDS = 60 * 60 * 24 * 120
 LOCK_TTL_SECONDS = 60 * 12
-ATTEMPT_COOLDOWN_SECONDS = 60 * 60 * 3
+ATTEMPT_COOLDOWN_SECONDS = 60 * 60 * 3          # after a failed scheduled try
+BUSY_COOLDOWN_SECONDS = 60 * 20                 # after Gemini was only busy (503)
+BUSY_RETRY_WAIT_SECONDS = 45
 MANUAL_COOLDOWN_SECONDS = 60 * 60 * 6
 EDITION_AFTER_HOUR_IST = 8           # weekly edition from Monday 08:00 IST (the daily cron runs Pulse first, then this)
 NO_REPEAT_WEEKS = 8                  # an item shown in an edition is not picked again for 8 weeks
@@ -824,7 +826,7 @@ async def run_tools_radar(now: datetime | None = None, force: bool = False, trig
     edition_due = force or (
         not _load(f"edition:{this_week}")
         and not (ist_now.weekday() == 0 and ist_now.hour < EDITION_AFTER_HOUR_IST)
-        and _ttl("attempt_cooldown") == 0
+        and _ttl("retry_after") == 0
     )
     finds_due = force or not _load(f"finds_done:{today_key}")
     if not edition_due and not finds_due:
@@ -852,9 +854,16 @@ async def run_tools_radar(now: datetime | None = None, force: bool = False, trig
         cands = _candidates(src, _shown_recent(shown, this_week), ist_now.date())
         if len(cands["tools"]) + len(cands["catalog"]) < 3 or len(cands["repos"]) < 2:
             raise RuntimeError(f"Too few candidates (tools {len(cands['tools'])}, repos {len(cands['repos'])})")
-        raw_text, _meta, model = await _call_gemini_report(
-            _build_prompt(cands, ist_now), settings.gemini_api_key, grounded=False
-        )
+        prompt = _build_prompt(cands, ist_now)
+        try:
+            raw_text, _meta, model = await _call_gemini_report(prompt, settings.gemini_api_key, grounded=False)
+        except RuntimeError as exc:
+            if "busy" not in str(exc).lower():
+                raise
+            # Gemini overloaded (503): wait once and try again before giving up.
+            logger.warning("Tools radar: Gemini busy, retrying in %ss", BUSY_RETRY_WAIT_SECONDS)
+            await asyncio.sleep(BUSY_RETRY_WAIT_SECONDS)
+            raw_text, _meta, model = await _call_gemini_report(prompt, settings.gemini_api_key, grounded=False)
         parsed = _parse_json(raw_text)
         if not parsed:
             logger.warning("Tools radar JSON parse failed. start=%r end=%r", raw_text[:300], raw_text[-300:])
@@ -897,7 +906,8 @@ async def run_tools_radar(now: datetime | None = None, force: bool = False, trig
         logger.warning("Tools radar failed: %s", safe_error)
         _save("last_error", {"at": ist_now.isoformat(), "error": safe_error, "trigger": trigger}, EDITION_TTL_SECONDS)
         if not force:
-            _acquire("attempt_cooldown", ATTEMPT_COOLDOWN_SECONDS)
+            busy = "busy" in safe_error.lower()
+            _acquire("retry_after", BUSY_COOLDOWN_SECONDS if busy else ATTEMPT_COOLDOWN_SECONDS)
         if trigger == "manual":
             _redis_cmd("EXPIRE", _key("manual_cooldown"), 1800)
         result.update({"status": "error", "error": safe_error})
