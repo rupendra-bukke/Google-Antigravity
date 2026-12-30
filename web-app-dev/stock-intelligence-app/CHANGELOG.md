@@ -12,6 +12,8 @@ Version format:
 ## Unreleased
 
 ### Added
+- New **TC shield logo** replaces the old candle-and-arrow logo: in the sidebar and on the sign-in page (transparent background, wider box to fit the wings), browser tab icon (new `favicon.ico` plus 16/32 px PNGs, shield only so it stays sharp), iPhone home-screen icon (`icons/apple-touch-icon.png`) and Android / installed-app icons (`icons/icon-192.png`, `icons/icon-512.png`). Old `public/assets/trade-craft-logo*` files removed. Master files and a how-to are in `brand/`. Dev only for now.
+- Faint TC logo watermark behind every page (`components/BrandWatermark.tsx`): fixed in the middle of the content area, about 5% opacity (7% on the sign-in page), behind the cards so it never covers numbers or charts, and it ignores clicks. The "Checking session..." screen now shows the logo too. Dev only for now.
 - Owner-only **Finance** page in the left menu (Overview, EMI & Loans, Chits, School, People, To Check). Reads a private Google Sheet through a read-only service account; only emails in `FINANCE_ALLOWED_EMAILS` can open it. Merged to `main` on 2026-12-12 (PR #13); give it a version number at the next release. Guide: `FINANCE_PAGE.md`.
 - `FINANCE_PAGE.md` documentation.
 - Finance page, School tab: lump-sum payments to the school (new optional `School Payments` tab in the Sheet), money paid but not yet split between the children, and still-to-pay per child and in total. Dev only for now.
