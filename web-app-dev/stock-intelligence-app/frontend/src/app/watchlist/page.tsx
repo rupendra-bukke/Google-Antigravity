@@ -3,7 +3,8 @@
 import { authedFetch } from "@/lib/authedFetch";
 import { useSettings } from "../context/SettingsContext";
 import PageHeader from "../components/PageHeader";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import StockSearchBox, { StockSearchItem } from "../components/StockSearchBox";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type AssetKind = "index" | "stock";
 type Confidence = "HIGH" | "MEDIUM" | "LOW";
@@ -60,6 +61,31 @@ interface FocusResponse {
 }
 
 const LIVE_REFRESH_MS = 600_000;
+const RECENT_SEARCH_KEY = "tc_watchlist_recent_searches";
+const MAX_RECENT_SEARCHES = 5;
+
+function loadRecentSearches(): FocusOption[] {
+    if (typeof window === "undefined") return [];
+    try {
+        const raw = window.localStorage.getItem(RECENT_SEARCH_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+            .filter((item) => item && typeof item.symbol === "string" && typeof item.label === "string")
+            .map((item) => ({ symbol: item.symbol, label: item.label, kind: "stock" as AssetKind }))
+            .slice(0, MAX_RECENT_SEARCHES);
+    } catch {
+        return [];
+    }
+}
+
+function saveRecentSearches(items: FocusOption[]) {
+    try {
+        window.localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(items));
+    } catch {
+        // storage full or blocked; searches still work for this visit
+    }
+}
 const EOD_REFRESH_MS = 3_600_000;
 
 function fmtPrice(value: number | null | undefined): string {
@@ -127,16 +153,41 @@ export default function WatchlistPage() {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [recentSearches, setRecentSearches] = useState<FocusOption[]>([]);
+    const recentRef = useRef<FocusOption[]>([]);
+    const requestIdRef = useRef(0);
+
+    useEffect(() => {
+        const stored = loadRecentSearches();
+        recentRef.current = stored;
+        setRecentSearches(stored);
+    }, []);
+
+    const updateRecent = useCallback((next: FocusOption[]) => {
+        recentRef.current = next;
+        setRecentSearches(next);
+        saveRecentSearches(next);
+    }, []);
 
     const visibleOptions = useMemo(
         () => options.filter((item) => settings.watchlistSymbols.includes(item.symbol)),
         [options, settings.watchlistSymbols]
     );
 
-    const selectedOption = useMemo(
-        () => visibleOptions.find((item) => item.symbol === selectedSymbol) ?? null,
-        [visibleOptions, selectedSymbol]
+    const searchedChips = useMemo(
+        () => recentSearches.filter((item) => !visibleOptions.some((opt) => opt.symbol === item.symbol)),
+        [recentSearches, visibleOptions]
     );
+
+    const selectedOption = useMemo(
+        () =>
+            visibleOptions.find((item) => item.symbol === selectedSymbol) ??
+            searchedChips.find((item) => item.symbol === selectedSymbol) ??
+            null,
+        [visibleOptions, searchedChips, selectedSymbol]
+    );
+
+    const isRecentSymbol = (symbol: string) => recentRef.current.some((item) => item.symbol === symbol);
 
     const fetchOptions = useCallback(async () => {
         const res = await authedFetch("/api/v1/market-focus-options", { cache: "no-store" });
@@ -152,12 +203,14 @@ export default function WatchlistPage() {
         const fallback = enabled[0]?.symbol || json.default_symbol || json.items?.[0]?.symbol || "^NSEI";
         setSelectedSymbol((current) => {
             if (current && settings.watchlistSymbols.includes(current)) return current;
+            if (current && recentRef.current.some((item) => item.symbol === current)) return current;
             return fallback;
         });
     }, [settings.watchlistSymbols]);
 
     useEffect(() => {
         if (!selectedSymbol) return;
+        if (recentRef.current.some((item) => item.symbol === selectedSymbol)) return;
         if (!settings.watchlistSymbols.includes(selectedSymbol)) {
             const next = visibleOptions[0]?.symbol;
             if (next) setSelectedSymbol(next);
@@ -166,6 +219,7 @@ export default function WatchlistPage() {
 
     const fetchFocus = useCallback(async (symbol: string, silent = false, forceRefresh = false) => {
         if (!symbol) return;
+        const requestId = ++requestIdRef.current;
         if (!silent) setLoading(true);
         setRefreshing(true);
         setError(null);
@@ -183,13 +237,17 @@ export default function WatchlistPage() {
                 throw new Error(raw || `Failed to load market focus (${res.status})`);
             }
             const json = (await res.json()) as FocusResponse;
+            if (requestId !== requestIdRef.current) return;
             setData(json);
         } catch (err: unknown) {
+            if (requestId !== requestIdRef.current) return;
             const message = err instanceof Error ? err.message : "Failed to load market focus";
             setError(message);
         } finally {
-            setLoading(false);
-            setRefreshing(false);
+            if (requestId === requestIdRef.current) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
     }, []);
 
@@ -215,6 +273,36 @@ export default function WatchlistPage() {
         }, refreshMs);
         return () => clearInterval(timer);
     }, [selectedSymbol, data?.market_open, fetchFocus]);
+
+    const handlePick = useCallback(
+        (item: StockSearchItem) => {
+            const inWatchlist = visibleOptions.some((opt) => opt.symbol === item.symbol);
+            if (!inWatchlist) {
+                const entry: FocusOption = { symbol: item.symbol, label: item.label, kind: "stock" };
+                const next = [entry, ...recentRef.current.filter((opt) => opt.symbol !== item.symbol)].slice(
+                    0,
+                    MAX_RECENT_SEARCHES
+                );
+                updateRecent(next);
+            }
+            setData(null);
+            setSelectedSymbol(item.symbol);
+        },
+        [visibleOptions, updateRecent]
+    );
+
+    const removeRecent = useCallback(
+        (symbol: string) => {
+            updateRecent(recentRef.current.filter((item) => item.symbol !== symbol));
+            if (symbol === selectedSymbol) {
+                setSelectedSymbol(visibleOptions[0]?.symbol || "^NSEI");
+            }
+        },
+        [selectedSymbol, visibleOptions, updateRecent]
+    );
+
+    const noDataForSearch =
+        !!data && data.analysis_status === "fallback" && data.price === null && isRecentSymbol(data.symbol);
 
     const modeTone = toneForBias(data?.market_open ? "BULLISH" : "WAIT");
     const todayTone = toneForBias(data?.today_trend || "SIDEWAYS");
@@ -242,7 +330,7 @@ export default function WatchlistPage() {
                 <div className="flex items-start justify-between gap-4 flex-wrap">
                     <div>
                         <p className="text-[0.62rem] uppercase tracking-[0.18em] text-brand-300 font-extrabold">Selector</p>
-                        <p className="text-sm text-gray-400 mt-1">Switch asset to view live structure, next-day bias, and weekly outlook.</p>
+                        <p className="text-sm text-gray-400 mt-1">Switch asset, or search any NSE/BSE stock, to view live structure, next-day bias, and weekly outlook.</p>
                     </div>
                     <div className="text-right">
                         <p className="text-[0.62rem] uppercase tracking-[0.18em] text-gray-500 font-extrabold">Free-Tier Mode</p>
@@ -271,8 +359,47 @@ export default function WatchlistPage() {
                             </button>
                         );
                     })}
+                    {searchedChips.map((item) => {
+                        const active = item.symbol === selectedSymbol;
+                        return (
+                            <span
+                                key={item.symbol}
+                                className="inline-flex items-center rounded-xl border text-sm font-bold transition-all"
+                                style={{
+                                    borderColor: active ? "rgba(99,102,241,0.45)" : "rgba(148,163,184,0.18)",
+                                    background: active ? "rgba(99,102,241,0.12)" : "rgba(15,23,42,0.35)",
+                                    color: active ? "#c7d2fe" : "#cbd5e1",
+                                }}
+                            >
+                                <button onClick={() => setSelectedSymbol(item.symbol)} className="pl-3 pr-1 py-2">
+                                    {item.label}
+                                    <span style={{ marginLeft: "8px", fontSize: "0.62rem", color: active ? "#93c5fd" : "#64748b" }}>
+                                        SEARCHED
+                                    </span>
+                                </button>
+                                <button
+                                    onClick={() => removeRecent(item.symbol)}
+                                    aria-label={`Remove ${item.label} from searched stocks`}
+                                    className="px-2 py-2 text-gray-500 hover:text-gray-200"
+                                >
+                                    ×
+                                </button>
+                            </span>
+                        );
+                    })}
+                </div>
+
+                <div className="mt-4 max-w-xl">
+                    <StockSearchBox onPick={handlePick} />
                 </div>
             </div>
+
+            {noDataForSearch && data && (
+                <div className="glass-card p-4 border border-amber-500/20" style={{ background: "rgba(245,158,11,0.06)" }}>
+                    <p className="text-sm font-semibold text-amber-300">No market data for {data.symbol}</p>
+                    <p className="text-xs text-gray-400 mt-1">The data source returned nothing for this symbol. Check the name, or search again and pick the BSE listing if there is one.</p>
+                </div>
+            )}
 
             {error && !data && (
                 <div className="glass-card p-4 border border-rose-500/20 bg-rose-500/5">
@@ -328,7 +455,7 @@ export default function WatchlistPage() {
                         </div>
                     </div>
 
-                    {data.analysis_status === "fallback" && (
+                    {data.analysis_status === "fallback" && !noDataForSearch && (
                         <div className="glass-card p-4 border border-amber-500/20" style={{ background: "rgba(245,158,11,0.06)" }}>
                             <p className="text-sm font-semibold text-amber-300">Using fallback output</p>
                             <p className="text-xs text-gray-400 mt-1">The page stayed stable, but the data provider or market feed did not return a full result.</p>

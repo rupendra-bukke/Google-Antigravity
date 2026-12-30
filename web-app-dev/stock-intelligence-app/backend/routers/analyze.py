@@ -43,6 +43,7 @@ from services.ai_decision import (
     get_eod_analysis,
 )
 from services.stock_focus import get_stock_focus_outlook
+from services.stock_search import search_stocks, is_valid_symbol, lookup_label, _ensure_nse_list
 from services.auth_guard import require_authenticated_user
 from config import settings
 
@@ -1352,15 +1353,29 @@ async def market_focus_options():
     }
 
 
+@router.get("/market-focus-search")
+async def market_focus_search(q: str = Query(default="", max_length=60)):
+    """Search NSE/BSE stocks by name or symbol for the Watchlist page."""
+    return await asyncio.to_thread(search_stocks, q, MARKET_FOCUS_OPTIONS)
+
+
 @router.get("/market-focus")
 async def market_focus(
-    symbol: str = Query(default="^NSEI"),
+    symbol: str = Query(default="^NSEI", max_length=30),
     refresh: bool = Query(default=False, description="Force a fresh market-focus fetch"),
 ):
     asset = MARKET_FOCUS_BY_SYMBOL.get(symbol)
     if not asset:
-        allowed = ", ".join(item["symbol"] for item in MARKET_FOCUS_OPTIONS)
-        raise HTTPException(status_code=400, detail=f"Invalid symbol. Allowed: {allowed}")
+        # Any NSE/BSE stock found through the Watchlist search is allowed too.
+        normalized = (symbol or "").strip().upper()
+        if not is_valid_symbol(normalized):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid symbol. Use an NSE or BSE stock symbol like TATAMOTORS.NS.",
+            )
+        await asyncio.to_thread(_ensure_nse_list)
+        label = lookup_label(normalized) or normalized.rsplit(".", 1)[0]
+        asset = {"symbol": normalized, "label": label, "kind": "stock"}
 
     now = datetime.now(timezone.utc)
     payload = await get_stock_focus_outlook(
