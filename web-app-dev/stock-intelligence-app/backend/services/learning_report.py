@@ -624,6 +624,22 @@ async def _verify_source_urls(developments: list[dict]) -> None:
             dev["source_url"] = ""
 
 
+def _log_summary(report: dict) -> None:
+    """One log line per report so it can be checked from Render logs (no Gemini call)."""
+    devs = "; ".join(
+        f"{d.get('date')} {d.get('status')} {d.get('title')} [{'link' if d.get('source_url') else 'no link'}]"
+        for d in report.get("developments", [])
+    )
+    verdicts = ", ".join(
+        f"{r.get('skill')}={r.get('verdict')}" for r in report.get("roadmap", []) if r.get("verdict") != "CONTINUE"
+    ) or "all CONTINUE"
+    logger.warning(
+        "[LEARNING-REPORT] week=%s decision=%s mode=%s | devs: %s | changes: %s | summary: %s",
+        report.get("week"), report.get("final_decision"), report.get("evidence_mode"),
+        devs, verdicts, " / ".join(report.get("executive_summary", []))[:600],
+    )
+
+
 def _parse_json(raw_text: str) -> dict | None:
     candidate = _extract_json(raw_text)
     try:
@@ -736,6 +752,7 @@ async def generate_learning_report(
         cache_set(_key(f"week:{this_week}"), blob, WEEK_TTL_SECONDS)
         cache_set(_key("latest"), blob, LATEST_TTL_SECONDS)
         _redis_cmd("DEL", _key("last_error"))
+        _log_summary(report)
         logger.info("Learning report saved for %s (%s, %.1fs)", this_week, model, report["duration_seconds"])
         return {
             "status": "saved",
@@ -770,7 +787,9 @@ def start_week_report_on_startup() -> dict:
     ist_now = _ist_now()
     if ist_now.weekday() == 0 and ist_now.hour < GENERATE_AFTER_HOUR_IST:
         return {"status": "skipped", "reason": "before_monday_0800_ist"}
-    if _load(f"week:{week_id(ist_now.date())}"):
+    existing = _load(f"week:{week_id(ist_now.date())}")
+    if existing:
+        _log_summary(existing)
         return {"status": "skipped", "reason": "already_generated"}
     task = asyncio.create_task(generate_learning_report(trigger="startup"))
     _BACKGROUND_TASKS.add(task)
