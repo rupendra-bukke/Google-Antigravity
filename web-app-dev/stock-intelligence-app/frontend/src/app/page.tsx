@@ -16,7 +16,6 @@ import ExpiryZeroHeroPanel from "./components/ExpiryZeroHeroPanel";
 import MarketStatusBanner from "./components/MarketStatusBanner";
 import CheckpointBoard from "./components/CheckpointBoard";
 import DashboardSyncBar from "./components/DashboardSyncBar";
-import DataAIPulsePanel from "./components/DataAIPulsePanel";
 import ISTClock from "./components/ISTClock";
 import ExpiryBanner from "./components/ExpiryBanner";
 import TraderJourneyLine from "./components/TraderJourneyLine";
@@ -267,9 +266,9 @@ export default function Dashboard() {
         <div className="page-shell">
 
             <PageHeader
-                module="Dashboard"
-                title="Market Dashboard"
-                description="NSE indices · live signals · checkpoint timeline"
+                module="Trading Desk"
+                title="NSE Index Trading Desk"
+                description="NIFTY 50, BANK NIFTY and SENSEX · live price, AI trade call, expiry plays, indicators and checkpoint timeline"
                 actions={<ISTClock embedded />}
             />
 
@@ -359,9 +358,6 @@ export default function Dashboard() {
             <div className="border-t border-terminal-border pt-2">
                 <CheckpointBoard symbol={selectedSymbol} />
             </div>
-
-            {/* ── Data & AI Pulse (BI / analytics career brief) ── */}
-            <DataAIPulsePanel />
 
             {/* ── Footer ── */}
             <div className="text-center pt-2">

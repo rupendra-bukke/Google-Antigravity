@@ -12,6 +12,7 @@ import {
     IconDashboard,
     IconFinance,
     IconHistory,
+    IconPulse,
     IconRadar,
     IconSettings,
     IconWatchlist,
@@ -24,9 +25,10 @@ const SYMBOL_META: Record<string, string> = {
 };
 
 const navItems = [
-    { label: "Dashboard", id: "dashboard" as const, path: "/", Icon: IconDashboard },
+    { label: "Trading Desk", id: "dashboard" as const, path: "/", Icon: IconDashboard },
     { label: "Watchlist", id: "watchlist" as const, path: "/watchlist", Icon: IconWatchlist },
     { label: "History", id: "history" as const, path: "/history", Icon: IconHistory },
+    { label: "Data & AI Pulse", id: "pulse" as const, path: "/pulse", Icon: IconPulse },
     { label: "Tools Radar", id: "tools" as const, path: "/tools", Icon: IconRadar },
     // Finance shows only for accounts the backend allows (FINANCE_ALLOWED_EMAILS).
     { label: "Finance", id: "finance" as const, path: "/finance", Icon: IconFinance, ownerOnly: true },
@@ -53,6 +55,8 @@ export default function Sidebar() {
                 ? "settings"
                 : pathname === "/tools"
                   ? "tools"
+                : pathname === "/pulse"
+                  ? "pulse"
                 : pathname.startsWith("/finance")
                   ? "finance"
                   : "dashboard";
