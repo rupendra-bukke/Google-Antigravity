@@ -531,6 +531,17 @@ async def _call_gemini_report(prompt: str, api_key: str, grounded: bool) -> tupl
     raise last_error or RuntimeError("No Gemini model answered")
 
 
+def _published_at(value: str) -> datetime | None:
+    """Feed items carry ISO dates; older code paths use RFC 2822. Accept both."""
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return _parse_news_dt(value)
+
+
 async def _collect_headlines(ist_now: datetime, max_items: int = 30) -> list[dict]:
     headers = {
         "User-Agent": "TradeCraftPulse/2.0",
@@ -551,7 +562,7 @@ async def _collect_headlines(ist_now: datetime, max_items: int = 30) -> list[dic
             title = _clean_news_text(item.get("title", ""))
             link = _url(item.get("link"))
             key = _normalize_headline(title)
-            pub = _parse_news_dt(item.get("published_at") or "")
+            pub = _published_at(item.get("published_at") or "")
             if not title or not link or not key or key in seen or pub is None or pub < cutoff:
                 continue
             seen.add(key)
@@ -678,6 +689,10 @@ async def generate_learning_report(
             logger.warning("Grounded report refused, using headlines: %s", _text(exc, 300))
             mode = "headlines"
             headlines = await _collect_headlines(ist_now)
+            if len(headlines) < 3:
+                raise RuntimeError(
+                    f"Web search not available on this Gemini key and only {len(headlines)} news headlines found"
+                )
             raw_text, meta, model = await _call_gemini_report(
                 _build_prompt(ist_now, period_from, headlines), settings.gemini_api_key, grounded=False
             )
