@@ -85,7 +85,7 @@ HEADLINES (date | source | title | url):
 class GeminiQuotaError(RuntimeError):
     """Gemini answered 429 on every model tried."""
 GEMINI_TIMEOUT_SECONDS = 150
-GEMINI_RETRY_DELAYS = (10.0,)
+GEMINI_RETRY_DELAYS = (8.0, 20.0)
 
 DECISIONS = ("NO_CHANGE", "MINOR_CHANGE", "MAJOR_CHANGE", "STRATEGIC_SHIFT")
 VERDICTS = ("CONTINUE", "PRIORITIZE", "ADD", "DEPRIORITIZE", "REMOVE")
