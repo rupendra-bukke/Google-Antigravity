@@ -20,7 +20,7 @@ Each tool card has: what it does, the free tier, the catch, how it helps you, 2 
 
 | Source | Used for | Limit |
 |---|---|---|
-| GitHub Search API | New repos (AI agents, MCP, LLM, self-hosted) and active repos for n8n, Databricks, PySpark, Power BI, KQL, Grafana, data engineering | 10 searches a minute without a token. The scan spaces them out (about 70 s). Optional Render setting `TOOLS_RADAR_GITHUB_TOKEN` (a read-only token) makes it faster. |
+| GitHub Search API | New repos (AI agents, MCP, LLM, self-hosted), active repos for n8n, Databricks, PySpark, Power BI, Microsoft Fabric, KQL / Azure Data Explorer, Grafana, data engineering, and curated "awesome" lists (Power BI, Databricks, Spark, data engineering, n8n, MCP servers) | 10 searches a minute without a token. The scan spaces its 20 searches out (about 2 minutes). Optional Render setting `TOOLS_RADAR_GITHUB_TOKEN` (a read-only token) makes it faster. |
 | Hacker News search (Algolia) | Show HN launches from the last 10 days; "free tier" stories from the last 14 days | No key, generous limits |
 | free-for.dev list | Catalog of established free tools; its last 14 days of commits show tools added, removed or with a changed free tier | Raw file: no limit. Commits: about 10 GitHub API calls a run (60 an hour without a token) |
 | Google News RSS | Pricing and free-tier news for each tool the app runs on | No key |

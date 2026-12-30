@@ -88,14 +88,18 @@ IN_USE_TOOLS: list[dict] = [
 INTERESTS = [
     "Free hosting, databases, schedulers and dev tools for small personal web apps (Next.js, FastAPI)",
     "Data engineering and BI: Databricks (incl. Free Edition), PySpark, Delta Lake, Power BI, DAX, Microsoft Fabric",
+    "Curated 'awesome' lists for Power BI, Databricks, Spark, data engineering, n8n and MCP servers",
     "Real-time analytics: Grafana, Azure Data Explorer, KQL",
     "Automation and workflows: n8n and similar, scheduled jobs, alerts",
     "AI: LLM APIs with a free tier, AI agents, MCP servers, RAG, AI coding helpers",
     "Learning: free courses, practice datasets, sandboxes and learning repos for SQL, Python and PySpark",
 ]
 
-# GitHub repository searches. {d30}/{d60} are filled with dates.
-# "new" = created recently (fresh projects); "learn" = active, well-starred repos.
+# GitHub repository searches. {d45}/{d60}/{d90} are filled with dates.
+# "new" = created recently (fresh projects); "learn" = active, well-starred repos;
+# "list" = curated "awesome" lists (link collections, often the best place to learn).
+# Without a token GitHub allows 10 searches a minute, so each extra search adds
+# about 6.5 seconds to the daily scan.
 GITHUB_QUERIES: list[dict] = [
     {"q": "topic:mcp created:>{d45} stars:>80", "area": "AI", "kind": "new"},
     {"q": "topic:ai-agents created:>{d45} stars:>80", "area": "AI", "kind": "new"},
@@ -108,6 +112,15 @@ GITHUB_QUERIES: list[dict] = [
     {"q": "kql OR \"kusto query\" in:name,description pushed:>{d60} stars:>25", "area": "DATA", "kind": "learn"},
     {"q": "topic:grafana pushed:>{d60} stars:>200", "area": "DATA", "kind": "learn"},
     {"q": "topic:data-engineering pushed:>{d60} stars:>400", "area": "LEARNING", "kind": "learn"},
+    {"q": "\"microsoft fabric\" in:name,description pushed:>{d60} stars:>40", "area": "DATA", "kind": "learn"},
+    {"q": "\"azure data explorer\" in:name,description pushed:>{d90} stars:>15", "area": "DATA", "kind": "learn"},
+    {"q": "topic:kusto pushed:>{d60} stars:>20", "area": "DATA", "kind": "learn"},
+    {"q": "awesome-power-bi in:name stars:>50", "area": "LEARNING", "kind": "list"},
+    {"q": "awesome-databricks in:name stars:>30", "area": "LEARNING", "kind": "list"},
+    {"q": "awesome-spark in:name stars:>100", "area": "LEARNING", "kind": "list"},
+    {"q": "awesome in:name topic:data-engineering stars:>300", "area": "LEARNING", "kind": "list"},
+    {"q": "awesome in:name n8n stars:>100", "area": "AUTOMATION", "kind": "list"},
+    {"q": "awesome in:name topic:mcp stars:>500", "area": "AI", "kind": "list"},
 ]
 
 # free-for.dev sections worth sampling for "worth knowing" picks.
