@@ -17,6 +17,7 @@ Master copies of the TC shield logo. The app does not load these files; it uses 
 | `frontend/public/favicon.ico`, `icons/favicon-16.png`, `icons/favicon-32.png` | Browser tab icon |
 | `frontend/public/icons/apple-touch-icon.png` | iPhone / iPad home-screen icon |
 | `frontend/public/icons/icon-192.png`, `icon-512.png` | Android home-screen and installed-app icon (`manifest.json`) |
+| `frontend/public/brand/tc-logo-640.png` | Faint watermark behind every page and the sign-in page (`BrandWatermark.tsx`), and the "Checking session..." screen (`AppShell.tsx`) |
 
 ## Changing the logo later
 
