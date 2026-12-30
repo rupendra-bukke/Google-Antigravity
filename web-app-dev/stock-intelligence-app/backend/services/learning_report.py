@@ -55,7 +55,7 @@ MANUAL_COOLDOWN_SECONDS = 60 * 60 * 6          # in-app Refresh button
 GENERATE_AFTER_HOUR_IST = 8                    # weekly report from Monday 08:00 IST
 
 # Google Search grounding needs Gemini 2.x+ models (1.5 uses another tool).
-REPORT_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+REPORT_MODELS = ["gemini-2.5-flash"]
 
 # Used only when the Google Search tool is refused (for example no free quota for
 # grounding on this API key): the report is then built from dated news headlines.
@@ -526,7 +526,7 @@ async def _call_gemini_report(prompt: str, api_key: str, grounded: bool) -> tupl
                 if not text.strip():
                     raise RuntimeError(f"Gemini returned empty text (finish={cand.get('finishReason')})")
                 return text, cand.get("groundingMetadata") or {}, model
-    if quota_errors and len(quota_errors) == len(REPORT_MODELS):
+    if quota_errors:
         raise GeminiQuotaError("Gemini quota/rate limit (429). " + "; ".join(quota_errors))
     raise last_error or RuntimeError("No Gemini model answered")
 
