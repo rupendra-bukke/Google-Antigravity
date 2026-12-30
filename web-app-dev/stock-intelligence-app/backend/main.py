@@ -24,8 +24,9 @@ from routers.checkpoints import (
     run_checkpoint_for_all_symbols,
 )
 from routers.career_pulse import router as career_pulse_router
+from routers.learning_report import router as learning_report_router
 from routers.finance import router as finance_router
-from services.career_pulse import ensure_today_career_pulse_on_startup, generate_career_pulse
+from services.learning_report import generate_learning_report, start_week_report_on_startup
 from services.market_data import is_nse_trading_day
 from services.keepalive import ping_supabase_auth, ping_upstash_redis
 from services.market_keepalive import (
@@ -147,11 +148,12 @@ scheduler.add_job(
 
 
 async def _run_scheduled_career_pulse(job_id: str):
-    """Generate the daily Data & AI Pulse digest."""
-    summary = await generate_career_pulse()
+    """Data & AI Pulse: weekly learning strategy report.
+    Runs daily but only calls Gemini when this week's report is missing."""
+    summary = await generate_learning_report(trigger="scheduler")
     print(
-        f"[CAREER-PULSE] scheduler {job_id} | "
-        f"status={summary.get('status')} date={summary.get('date')}"
+        f"[LEARNING-REPORT] scheduler {job_id} | "
+        f"status={summary.get('status')} week={summary.get('week')} reason={summary.get('reason', '')}"
     )
 
 
@@ -235,10 +237,10 @@ async def _run_startup_eod_backfill():
 
 async def _run_startup_career_pulse_backfill():
     try:
-        summary = await ensure_today_career_pulse_on_startup()
-        print(f"[CAREER-PULSE-BOOTSTRAP] {summary}")
+        summary = start_week_report_on_startup()
+        print(f"[LEARNING-REPORT-BOOTSTRAP] {summary}")
     except Exception as exc:
-        print(f"[CAREER-PULSE-BOOTSTRAP] failed: {exc}")
+        print(f"[LEARNING-REPORT-BOOTSTRAP] failed: {exc}")
 
 
 async def _run_startup_ai_snapshot_backfill():
@@ -257,7 +259,7 @@ async def lifespan(app: FastAPI):
     scheduler.start()
     print(f"[SCHEDULER] started with {len(CHECKPOINT_SCHEDULE)} checkpoint jobs (IST, Mon-Fri)")
     print(f"[SCHEDULER] started with {len(AI_SNAPSHOT_SCHEDULE)} saved AI snapshot jobs (IST, Mon-Fri)")
-    print(f"[SCHEDULER] started with {len(CAREER_PULSE_SCHEDULE)} career pulse jobs (IST, daily)")
+    print(f"[SCHEDULER] started with {len(CAREER_PULSE_SCHEDULE)} learning report check jobs (IST, daily; weekly report)")
     print("[SCHEDULER] external checkpoint wake/capture endpoints ready for GitHub Actions")
     if keepalive_enabled() and keepalive_base_url():
         print(f"[SCHEDULER] market-hours keepalive on: self-ping every {KEEPALIVE_EVERY_MINUTES} min, 08:30-15:45 IST on trading days")
@@ -289,6 +291,7 @@ app.add_middleware(
 app.include_router(analyze_router)
 app.include_router(checkpoints_router)
 app.include_router(career_pulse_router)
+app.include_router(learning_report_router)
 app.include_router(finance_router)
 
 
@@ -356,9 +359,10 @@ async def career_pulse_cron_generate(
     x_checkpoint_cron_secret: str | None = Header(default=None, alias="X-Checkpoint-Cron-Secret"),
     force: bool = Query(default=False),
 ):
-    """Secure endpoint for GitHub Actions to generate the daily career pulse."""
+    """Secure endpoint for GitHub Actions. Generates the weekly Data & AI Pulse
+    learning strategy report (skips when this week's report already exists)."""
     _require_cron_secret(x_checkpoint_cron_secret)
-    return await generate_career_pulse(force=force)
+    return await generate_learning_report(force=force, trigger="github-actions")
 
 
 @app.get("/api/v1/ai-snapshot/cron-generate", tags=["ai-snapshot"])
