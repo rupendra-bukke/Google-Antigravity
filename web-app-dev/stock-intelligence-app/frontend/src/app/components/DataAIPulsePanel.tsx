@@ -63,6 +63,7 @@ interface LearningReport {
     evidence_note: string;
     generated_at: string;
     grounded: boolean;
+    evidence_mode?: "web_search" | "headlines";
     search_sources: Array<{ title: string; url: string }>;
     search_entry_point_html: string;
 }
@@ -350,8 +351,11 @@ export default function DataAIPulsePanel() {
                         </span>
                     )}
                     {report && !report.grounded && (
-                        <span className="text-[9px] font-mono text-bb-amber uppercase border border-bb-amber/30 px-1.5 py-0.5">
-                            No web search
+                        <span
+                            className="text-[9px] font-mono text-bb-amber uppercase border border-bb-amber/30 px-1.5 py-0.5"
+                            title="Gemini's web search was not available, so this report is based on dated news headlines"
+                        >
+                            {report.evidence_mode === "headlines" ? "Headlines only" : "No web search"}
                         </span>
                     )}
                     {data?.generating && (

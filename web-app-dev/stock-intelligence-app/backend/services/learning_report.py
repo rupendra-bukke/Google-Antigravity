@@ -28,6 +28,10 @@ from config import settings
 from services import learning_profile as profile
 from services.ai_decision import (
     GEMINI_BASE,
+    _clean_news_text,
+    _fetch_single_news_feed,
+    _normalize_headline,
+    _parse_news_dt,
     _extract_json,
     _repair_json,
     _upstash_base,
@@ -51,7 +55,35 @@ MANUAL_COOLDOWN_SECONDS = 60 * 60 * 6          # in-app Refresh button
 GENERATE_AFTER_HOUR_IST = 8                    # weekly report from Monday 08:00 IST
 
 # Google Search grounding needs Gemini 2.x+ models (1.5 uses another tool).
-REPORT_MODELS = ["gemini-2.5-flash", "gemini-flash-latest"]
+REPORT_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+
+# Used only when the Google Search tool is refused (for example no free quota for
+# grounding on this API key): the report is then built from dated news headlines.
+FALLBACK_FEEDS: list[tuple[str, str]] = [
+    ("AI-Models", "https://news.google.com/rss/search?q=(OpenAI+OR+Anthropic+OR+Gemini+OR+Llama)+model+release+when:7d&hl=en-US&gl=US&ceid=US:en"),
+    ("AI-Agents", "https://news.google.com/rss/search?q=(AI+agents+OR+agentic+AI+OR+MCP+OR+multi-agent)+enterprise+when:7d&hl=en-US&gl=US&ceid=US:en"),
+    ("Databricks", "https://news.google.com/rss/search?q=Databricks+when:7d&hl=en-US&gl=US&ceid=US:en"),
+    ("Microsoft-Data", "https://news.google.com/rss/search?q=(Microsoft+Fabric+OR+%22Power+BI%22+OR+%22Azure+AI%22)+when:7d&hl=en-US&gl=US&ceid=US:en"),
+    ("RAG-Vector", "https://news.google.com/rss/search?q=(RAG+OR+%22vector+database%22+OR+%22semantic+search%22)+AI+when:7d&hl=en-US&gl=US&ceid=US:en"),
+    ("AI-Coding", "https://news.google.com/rss/search?q=(%22AI+coding%22+OR+Copilot+OR+%22data+engineering%22+AI)+when:7d&hl=en-US&gl=US&ceid=US:en"),
+    ("AI-Governance", "https://news.google.com/rss/search?q=(%22AI+governance%22+OR+%22AI+evaluation%22+OR+%22AI+security%22)+when:7d&hl=en-US&gl=US&ceid=US:en"),
+]
+
+HEADLINES_RULES = """EVIDENCE FOR THIS RUN
+Live web search is NOT available this run. Use ONLY the dated headlines below as evidence
+for "developments". Do not add developments that are not in this list. For each development,
+source_url must be copied exactly from its headline line, and date from its headline date.
+Headlines are short, so be careful with GA / PREVIEW labels: if the headline does not make
+it clear, use ANNOUNCED. Set period_note and evidence_note to say the report is based on
+news headlines, not full research. If the headlines are thin, prefer NO_CHANGE.
+
+HEADLINES (date | source | title | url):
+{headlines_block}
+"""
+
+
+class GeminiQuotaError(RuntimeError):
+    """Gemini answered 429 on every model tried."""
 GEMINI_TIMEOUT_SECONDS = 150
 GEMINI_RETRY_DELAYS = (10.0,)
 
@@ -85,8 +117,8 @@ ROADMAP TO EVALUATE (give a verdict for every item, same order):
 RESEARCH AREAS (use Google Search; cover what has real news in the period):
 {areas_block}
 
-RESEARCH RULES
-- Use Google Search now. Prefer official announcements, product docs, release notes,
+{evidence_block}RESEARCH RULES
+- {search_rule} Prefer official announcements, product docs, release notes,
   credible research and real enterprise adoption.
 - Only count developments published or released inside the reporting period. If the
   period was quiet you may include up to 2 items from the 30 days before it, and you
@@ -406,8 +438,19 @@ def sanitize_report(parsed: dict, period_from: date) -> dict:
 
 # ── Gemini call with Google Search grounding ─────────────────────────────────
 
-def _build_prompt(ist_now: datetime, period_from: date) -> str:
+def _build_prompt(ist_now: datetime, period_from: date, headlines: list[dict] | None = None) -> str:
+    if headlines is None:
+        evidence_block = ""
+        search_rule = "Use Google Search now."
+    else:
+        lines = "\n".join(
+            f"- {h['date']} | {h['source']} | {h['title']} | {h['link']}" for h in headlines
+        ) or "- No headlines could be fetched."
+        evidence_block = HEADLINES_RULES.format(headlines_block=lines) + "\n"
+        search_rule = "Use only the headlines above (no web search this run)."
     return REPORT_PROMPT.format(
+        evidence_block=evidence_block,
+        search_rule=search_rule,
         today=ist_now.date().isoformat(),
         period_from=period_from.isoformat(),
         period_to=ist_now.date().isoformat(),
@@ -420,19 +463,30 @@ def _build_prompt(ist_now: datetime, period_from: date) -> str:
     )
 
 
-async def _call_grounded_gemini(prompt: str, api_key: str) -> tuple[str, dict, str]:
+def _error_message(resp: httpx.Response) -> str:
+    try:
+        err = resp.json().get("error") or {}
+        return _text(redact_secrets(err.get("message") or err.get("status") or ""), 200)
+    except Exception:
+        return ""
+
+
+async def _call_gemini_report(prompt: str, api_key: str, grounded: bool) -> tuple[str, dict, str]:
     """Returns (text, grounding_metadata, model). Raises on failure."""
-    payload = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "tools": [{"google_search": {}}],
-        "generationConfig": {
-            "temperature": 0.2,
-            "maxOutputTokens": 24000,
-            "thinkingConfig": {"thinkingBudget": 4096},
-        },
+    generation_config: dict = {
+        "temperature": 0.2,
+        "maxOutputTokens": 24000,
+        "thinkingConfig": {"thinkingBudget": 4096},
     }
+    payload: dict = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+    if grounded:
+        payload["tools"] = [{"google_search": {}}]
+    else:
+        generation_config["response_mime_type"] = "application/json"
+    payload["generationConfig"] = generation_config
     headers = gemini_headers(api_key)
     last_error: Exception | None = None
+    quota_errors: list[str] = []
     async with httpx.AsyncClient(timeout=GEMINI_TIMEOUT_SECONDS) as client:
         for model in REPORT_MODELS:
             url = GEMINI_BASE.format(model=model)
@@ -449,8 +503,12 @@ async def _call_grounded_gemini(prompt: str, api_key: str) -> tuple[str, dict, s
                     last_error = RuntimeError(f"{model} not available (404)")
                     break
                 if resp.status_code == 429:
-                    # Daily quota or per-minute limit: do not hammer the key the EOD job also uses.
-                    raise RuntimeError("Gemini rate limit (429). Try again later.")
+                    # Quota or rate limit: no retry on this model (the EOD job shares the key).
+                    msg = _error_message(resp)
+                    logger.warning("Gemini 429 on %s (grounded=%s): %s", model, grounded, msg)
+                    quota_errors.append(f"{model}: {msg or '429'}")
+                    last_error = GeminiQuotaError("Gemini quota/rate limit (429). " + "; ".join(quota_errors))
+                    break
                 if resp.status_code in (500, 502, 503, 504):
                     last_error = RuntimeError(f"Gemini busy ({resp.status_code}) on {model}")
                     if attempt < len(GEMINI_RETRY_DELAYS):
@@ -468,7 +526,44 @@ async def _call_grounded_gemini(prompt: str, api_key: str) -> tuple[str, dict, s
                 if not text.strip():
                     raise RuntimeError(f"Gemini returned empty text (finish={cand.get('finishReason')})")
                 return text, cand.get("groundingMetadata") or {}, model
+    if quota_errors and len(quota_errors) == len(REPORT_MODELS):
+        raise GeminiQuotaError("Gemini quota/rate limit (429). " + "; ".join(quota_errors))
     raise last_error or RuntimeError("No Gemini model answered")
+
+
+async def _collect_headlines(ist_now: datetime, max_items: int = 30) -> list[dict]:
+    headers = {
+        "User-Agent": "TradeCraftPulse/2.0",
+        "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    }
+    async with httpx.AsyncClient(timeout=12, follow_redirects=True, headers=headers) as client:
+        results = await asyncio.gather(
+            *(_fetch_single_news_feed(client, source_name=src, url=url) for src, url in FALLBACK_FEEDS),
+            return_exceptions=True,
+        )
+    cutoff = ist_now.astimezone(timezone.utc) - timedelta(days=10)
+    seen: set[str] = set()
+    items: list[tuple[datetime, dict]] = []
+    for result in results:
+        if isinstance(result, Exception):
+            continue
+        for item in result:
+            title = _clean_news_text(item.get("title", ""))
+            link = _url(item.get("link"))
+            key = _normalize_headline(title)
+            pub = _parse_news_dt(item.get("published_at") or "")
+            if not title or not link or not key or key in seen or pub is None or pub < cutoff:
+                continue
+            seen.add(key)
+            items.append((pub, {
+                "title": title[:180],
+                "source": _clean_news_text(item.get("source", "News"))[:60],
+                "link": link,
+                "date": pub.astimezone(IST).date().isoformat(),
+            }))
+    items.sort(key=lambda x: x[0], reverse=True)
+    # Keep a spread across feeds rather than only the newest few.
+    return [it for _, it in items][:max_items]
 
 
 def _grounding_sources(meta: dict) -> list[dict]:
@@ -573,8 +668,19 @@ async def generate_learning_report(
     period_from = ist_now.date() - timedelta(days=7)
     started = datetime.now(timezone.utc)
     try:
-        prompt = _build_prompt(ist_now, period_from)
-        raw_text, meta, model = await _call_grounded_gemini(prompt, settings.gemini_api_key)
+        mode = "web_search"
+        try:
+            raw_text, meta, model = await _call_gemini_report(
+                _build_prompt(ist_now, period_from), settings.gemini_api_key, grounded=True
+            )
+        except GeminiQuotaError as exc:
+            # Google Search grounding refused for this key: fall back to dated headlines.
+            logger.warning("Grounded report refused, using headlines: %s", _text(exc, 300))
+            mode = "headlines"
+            headlines = await _collect_headlines(ist_now)
+            raw_text, meta, model = await _call_gemini_report(
+                _build_prompt(ist_now, period_from, headlines), settings.gemini_api_key, grounded=False
+            )
         parsed = _parse_json(raw_text)
         if not parsed:
             raise ValueError("Gemini reply was not valid JSON")
@@ -591,6 +697,7 @@ async def generate_learning_report(
             "trigger": trigger,
             "model": model,
             "grounded": bool(meta.get("groundingChunks")),
+            "evidence_mode": mode,
             "search_queries": _text_list(meta.get("webSearchQueries"), 20, 160),
             "search_sources": _grounding_sources(meta),
             # Google's Search Suggestions block; must be shown with grounded results.
@@ -611,6 +718,7 @@ async def generate_learning_report(
             "decision": report["final_decision"],
             "developments": len(report["developments"]),
             "grounded": report["grounded"],
+            "evidence_mode": mode,
             "model": model,
         }
     except Exception as exc:
