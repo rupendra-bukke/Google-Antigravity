@@ -227,6 +227,7 @@ async def _github_repos(client: httpx.AsyncClient, today: date, stats: dict) -> 
     fill = {
         "d45": (today - timedelta(days=45)).isoformat(),
         "d60": (today - timedelta(days=60)).isoformat(),
+        "d90": (today - timedelta(days=90)).isoformat(),
     }
     # Without a token the search API allows 10 calls a minute: space them out.
     gap = 2.5 if os.getenv("TOOLS_RADAR_GITHUB_TOKEN") else 6.5
@@ -543,7 +544,8 @@ RULES
 - worth_knowing: 2 to 3 from C ids: established tools I may not know that fit my interests
   (prefer data, BI, automation, AI and hosting tools over niche APIs).
 - repos: 4 to 6 from R ids: a mix of learning repos and new tools/templates. Prefer
-  hands-on repos for Databricks, PySpark, Power BI, KQL, Grafana, n8n, AI agents.
+  hands-on repos for Databricks, PySpark, Power BI, Microsoft Fabric, KQL / Azure Data Explorer,
+  Grafana, n8n, AI agents. Include 1 CURATED LIST when one fits (kind AWESOME_LIST).
 - free_tier: describe ONLY what the candidate line says. If the line does not say, write
   "Check the pricing page" and use kind UNKNOWN. Never guess limits.
 - catch: the honest limit or risk (sleeps, row limits, card needed, preview, self-host only,
@@ -682,7 +684,7 @@ def _build_prompt(cands: dict, ist_now: datetime) -> str:
         f"{k} CATALOG | {v['section']} | {v['name']} | {v['desc'][:240]}" for k, v in cands["catalog"].items()
     ) or "- none"
     repos = "\n".join(
-        f"{k} | {v['full_name']} | {v['stars']} stars | {v.get('language') or '-'} | created {v['created_at'][:10]} "
+        f"{k} | {'CURATED LIST | ' if v.get('search_kind') == 'list' else ''}{v['full_name']} | {v['stars']} stars | {v.get('language') or '-'} | created {v['created_at'][:10]} "
         f"| {', '.join(v.get('topics') or [])[:90]} | {v['description'][:200]}"
         for k, v in cands["repos"].items()
     ) or "- none"
