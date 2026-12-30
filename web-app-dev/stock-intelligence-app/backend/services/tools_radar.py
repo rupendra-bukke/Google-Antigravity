@@ -61,7 +61,7 @@ logger = logging.getLogger(__name__)
 
 IST = pytz.timezone("Asia/Kolkata")
 
-KEY_PREFIX = "tools_radar:v1:"
+KEY_PREFIX = "tools_radar:v2:"
 EDITION_TTL_SECONDS = 60 * 60 * 24 * 21
 LATEST_TTL_SECONDS = 60 * 60 * 24 * 60
 FINDS_TTL_SECONDS = 60 * 60 * 24 * 3
@@ -296,13 +296,13 @@ async def _hn_search(client: httpx.AsyncClient, params: dict) -> list[dict]:
 
 
 async def _hn_launches(client: httpx.AsyncClient, now_utc: datetime, stats: dict) -> tuple[list[dict], list[dict]]:
-    week_ago = int((now_utc - timedelta(days=8)).timestamp())
+    week_ago = int((now_utc - timedelta(days=10)).timestamp())
     two_weeks = int((now_utc - timedelta(days=14)).timestamp())
     show, free_news = await asyncio.gather(
         _hn_search(client, {
             "tags": "show_hn",
-            "numericFilters": f"created_at_i>{week_ago},points>=25",
-            "hitsPerPage": 80,
+            "numericFilters": f"created_at_i>{week_ago},points>=12",
+            "hitsPerPage": 200,
         }),
         _hn_search(client, {
             "query": "free tier",
@@ -363,6 +363,8 @@ async def _ffd_changes(client: httpx.AsyncClient, now_utc: datetime, stats: dict
             headers=_github_headers(),
         )
         commits = resp.json() if resp.status_code == 200 else []
+        if resp.status_code != 200:
+            stats["ffd_commits_error"] = resp.status_code
     except Exception:
         commits = []
     if not isinstance(commits, list):
@@ -532,8 +534,14 @@ FREE-TIER EVIDENCE FOR MY TOOLS (N ids; news headlines, list edits and HN storie
 {evidence_block}
 
 RULES
-- top_picks: 3 to 5 from T ids. Best fit for me first. Only tools with a real free tier or open source.
-- worth_knowing: 2 to 3 from C ids: established tools I may not know that fit my interests.
+- top_picks: up to 5 from T ids, best fit for me first. Quality over count: only tools that clearly
+  fit what I want tools for, with a real free tier or open source. 2 good picks beat 5 weak ones.
+- name: the product's own short name (1 to 4 words), not the launch post title.
+- Never pick: tools whose main use is bypassing captchas, bot checks, paywalls or security;
+  scraping personal data; trading or crypto bots; games; a blog post, study or demo with nothing
+  I can use; anything unrelated to building, data, BI, automation, AI or learning.
+- worth_knowing: 2 to 3 from C ids: established tools I may not know that fit my interests
+  (prefer data, BI, automation, AI and hosting tools over niche APIs).
 - repos: 4 to 6 from R ids: a mix of learning repos and new tools/templates. Prefer
   hands-on repos for Databricks, PySpark, Power BI, KQL, Grafana, n8n, AI agents.
 - free_tier: describe ONLY what the candidate line says. If the line does not say, write
@@ -799,6 +807,12 @@ def sanitize_edition(parsed: dict, cands: dict, today: date) -> dict:
 
 
 def _log_edition(edition: dict) -> None:
+    detail = {
+        "picks": [{k: p.get(k) for k in ("name", "free_tier", "catch", "how_it_helps")} for p in edition.get("top_picks", []) + edition.get("worth_knowing", [])],
+        "repos": [{k: r.get(k) for k in ("full_name", "why_useful")} for r in edition.get("repos", [])],
+        "tools": [{"id": t["id"], "status": t["status"], "note": t["note"], "evidence": [e["title"][:90] for e in t["evidence"]]} for t in edition.get("your_tools", []) if t["status"] != "OK"],
+    }
+    logger.warning("[TOOLS-RADAR] detail %s", json.dumps(detail)[:6000])
     logger.warning(
         "[TOOLS-RADAR] edition=%s picks=%s | worth=%s | repos=%s | tools=%s | headline=%s",
         edition.get("week"),

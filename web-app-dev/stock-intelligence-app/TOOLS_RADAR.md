@@ -8,7 +8,7 @@ It is not Data & AI Pulse. Pulse answers "what should I learn next?". Tools Rada
 
 | Tab | What is in it | How often |
 |---|---|---|
-| Top picks | 3 to 5 new tools launched or added to a free list in the last 2 weeks | Weekly edition |
+| Top picks | Up to 5 new tools launched or added to a free list in the last 2 weeks | Weekly edition |
 | Worth knowing | 2 to 3 established free tools you may not know yet | Weekly edition |
 | GitHub repos | 4 to 6 repos: learning repos, templates and new tools for your stack | Weekly edition |
 | Your tools | Free-tier status of GitHub, Vercel, Render, Supabase, Upstash and Gemini | Weekly edition |
@@ -21,7 +21,7 @@ Each tool card has: what it does, the free tier, the catch, how it helps you, 2 
 | Source | Used for | Limit |
 |---|---|---|
 | GitHub Search API | New repos (AI agents, MCP, LLM, self-hosted) and active repos for n8n, Databricks, PySpark, Power BI, KQL, Grafana, data engineering | 10 searches a minute without a token. The scan spaces them out (about 70 s). Optional Render setting `TOOLS_RADAR_GITHUB_TOKEN` (a read-only token) makes it faster. |
-| Hacker News search (Algolia) | Show HN launches from the last 8 days; "free tier" stories from the last 14 days | No key, generous limits |
+| Hacker News search (Algolia) | Show HN launches from the last 10 days; "free tier" stories from the last 14 days | No key, generous limits |
 | free-for.dev list | Catalog of established free tools; its last 14 days of commits show tools added, removed or with a changed free tier | Raw file: no limit. Commits: about 10 GitHub API calls a run (60 an hour without a token) |
 | Google News RSS | Pricing and free-tier news for each tool the app runs on | No key |
 
@@ -38,7 +38,7 @@ Items shown in an edition are not picked again for 8 weeks, so each week brings 
 
 ## Where it is kept
 
-Upstash Redis keys `tools_radar:v1:*` (edition per ISO week for 21 days, latest edition for 60 days, latest finds for 3 days, shown history for 120 days). Dev and prod share the same Upstash database, so they show the same edition. A few small reads and writes a day, far inside the free 500,000 commands a month.
+Upstash Redis keys `tools_radar:v2:*` (edition per ISO week for 21 days, latest edition for 60 days, latest finds for 3 days, shown history for 120 days). Dev and prod share the same Upstash database, so they show the same edition. A few small reads and writes a day, far inside the free 500,000 commands a month.
 
 ## Change what it looks for
 
