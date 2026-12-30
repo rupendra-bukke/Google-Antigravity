@@ -60,6 +60,10 @@ This file defines which docs are active source-of-truth and which are archive/hi
 - Purpose: short routine to keep the free services alive and fix login or empty data after time away.
 - Use when: coming back after a break.
 
+14. `TOOLS_RADAR.md`
+- Purpose: the Tools Radar page: what each tab shows, free data sources and their limits, when it runs, where it is cached, how to change what it looks for.
+- Use when: the radar looks empty or stale, or you want it to look for other tools.
+
 ## Archived Docs (Read for Context Only)
 
 1. `PROJECT_OUTLINE.md`
@@ -84,6 +88,7 @@ This file defines which docs are active source-of-truth and which are archive/hi
 8. `BEGINNER_SYSTEM_GUIDE.md`
 9. `FINANCE_PAGE.md` (Finance page only)
 10. `SERVICES_AND_MAINTENANCE.md` (services and upkeep)
+11. `TOOLS_RADAR.md` (Tools Radar page only)
 
 ## Rule
 

@@ -12,6 +12,7 @@ import {
     IconDashboard,
     IconFinance,
     IconHistory,
+    IconRadar,
     IconSettings,
     IconWatchlist,
 } from "./NavIcons";
@@ -26,6 +27,7 @@ const navItems = [
     { label: "Dashboard", id: "dashboard" as const, path: "/", Icon: IconDashboard },
     { label: "Watchlist", id: "watchlist" as const, path: "/watchlist", Icon: IconWatchlist },
     { label: "History", id: "history" as const, path: "/history", Icon: IconHistory },
+    { label: "Tools Radar", id: "tools" as const, path: "/tools", Icon: IconRadar },
     // Finance shows only for accounts the backend allows (FINANCE_ALLOWED_EMAILS).
     { label: "Finance", id: "finance" as const, path: "/finance", Icon: IconFinance, ownerOnly: true },
     { label: "Settings", id: "settings" as const, path: "/settings", Icon: IconSettings },
@@ -49,6 +51,8 @@ export default function Sidebar() {
               ? "history"
               : pathname === "/settings"
                 ? "settings"
+                : pathname === "/tools"
+                  ? "tools"
                 : pathname.startsWith("/finance")
                   ? "finance"
                   : "dashboard";

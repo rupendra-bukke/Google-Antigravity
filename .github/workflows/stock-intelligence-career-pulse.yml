@@ -21,6 +21,8 @@ on:
   schedule:
     # 02:30 UTC = 08:00 IST daily. The backend only calls Gemini when this
     # week's Data & AI Pulse learning report is missing (normally Mondays).
+    # The same run then starts the Tools Radar daily scan (no AI on most days;
+    # one Gemini call for the weekly edition, normally Mondays after 09:00 IST).
     - cron: "30 2 * * *"
 
 permissions:
@@ -117,6 +119,16 @@ jobs:
 
               if [[ "${http_code}" == "200" ]]; then
                 echo "[${label}] ok"
+                # Tools Radar: daily latest finds + weekly edition. Returns at once;
+                # the scan runs in the background on the backend.
+                radar_code=$(curl -sS -o /tmp/tools-radar-response.json -w "%{http_code}" \
+                  -X POST "${base_url}/api/v1/tools-radar/cron-generate" \
+                  -H "X-Checkpoint-Cron-Secret: ${secret}" \
+                  -H "Accept: application/json" \
+                  --max-time 60 || true)
+                echo "[${label}] tools radar -> HTTP ${radar_code}"
+                cat /tmp/tools-radar-response.json || true
+                echo ""
                 return 0
               fi
 
