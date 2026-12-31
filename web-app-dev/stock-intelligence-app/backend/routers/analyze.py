@@ -102,12 +102,6 @@ BSE_EXPIRY_SCRIP_CODES = {
     "SENSEX": 1,
 }
 
-WATCHLIST_DEFAULT_SYMBOLS = ["^NSEI", "^NSEBANK", "^BSESN"]
-WATCHLIST_LABELS = {
-    "^NSEI": "NIFTY 50",
-    "^NSEBANK": "BANK NIFTY",
-    "^BSESN": "SENSEX",
-}
 MARKET_FOCUS_OPTIONS = [
     {"symbol": "^NSEI", "label": "NIFTY 50", "kind": "index"},
     {"symbol": "^NSEBANK", "label": "BANK NIFTY", "kind": "index"},
@@ -572,59 +566,6 @@ async def analyze(
         timestamp=payload["timestamp"],
         candles=[OhlcBar(**c) for c in payload["candles"]],
     )
-
-
-@router.get("/watchlist-snapshot")
-async def watchlist_snapshot(symbols: str = Query(default=",".join(WATCHLIST_DEFAULT_SYMBOLS))):
-    """
-    Batched watchlist endpoint to reduce frontend request count.
-    Returns compact per-symbol rows for UI cards.
-    """
-    now = datetime.now(timezone.utc).isoformat()
-    requested = [s.strip() for s in (symbols or "").split(",") if s.strip()]
-    if not requested:
-        requested = WATCHLIST_DEFAULT_SYMBOLS.copy()
-    requested = requested[:8]
-
-    rows: list[dict] = []
-    for sym in requested:
-        try:
-            payload = await _build_analyze_payload(sym, include_candles=False)
-            open_price = payload.get("day_open")
-            if not isinstance(open_price, (int, float)):
-                open_price = None
-            price = float(payload.get("price"))
-            move_pct = ((price - open_price) / open_price * 100.0) if open_price else None
-
-            rows.append(
-                {
-                    "symbol": sym,
-                    "label": WATCHLIST_LABELS.get(sym, sym),
-                    "price": price,
-                    "move_pct": move_pct,
-                    "decision": payload.get("decision", "HOLD"),
-                    "timestamp": payload.get("timestamp"),
-                    "status": "ok",
-                }
-            )
-        except Exception as exc:
-            rows.append(
-                {
-                    "symbol": sym,
-                    "label": WATCHLIST_LABELS.get(sym, sym),
-                    "price": None,
-                    "move_pct": None,
-                    "decision": "UNKNOWN",
-                    "timestamp": None,
-                    "status": "error",
-                    "error": str(exc)[:200],
-                }
-            )
-
-    return {
-        "captured_at": now,
-        "items": rows,
-    }
 
 
 # â”€â”€ Advanced Analysis Endpoint (v2) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

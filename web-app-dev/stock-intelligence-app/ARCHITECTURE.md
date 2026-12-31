@@ -67,7 +67,6 @@ Primary endpoints:
 - `GET /analyze`
 - `GET /advanced-analyze`
 - `GET /ai-decision`
-- `GET /watchlist-snapshot`
 - `GET /expiry-calendar`
 - `GET /expiry-zero-hero`
 - `GET /gemini-test`

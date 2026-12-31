@@ -23,7 +23,6 @@ from routers.checkpoints import (
     router as checkpoints_router,
     run_checkpoint_for_all_symbols,
 )
-from routers.career_pulse import router as career_pulse_router
 from routers.learning_report import router as learning_report_router
 from routers.finance import router as finance_router
 from routers.tools_radar import router as tools_radar_router
@@ -337,7 +336,6 @@ app.add_middleware(
 
 app.include_router(analyze_router)
 app.include_router(checkpoints_router)
-app.include_router(career_pulse_router)
 app.include_router(learning_report_router)
 app.include_router(finance_router)
 app.include_router(tools_radar_router)

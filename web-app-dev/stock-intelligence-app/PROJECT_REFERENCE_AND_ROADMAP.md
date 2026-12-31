@@ -63,7 +63,7 @@ Project active period: **Feb 20 – Mar 30, 2026** (~5 weeks of intensive develo
 
 | What | Details |
 |------|---------|
-| **Watchlist MVP** | `/watchlist` page with batched `GET /api/v1/watchlist-snapshot` |
+| **Watchlist MVP** | `/watchlist` page (now uses `GET /api/v1/market-focus`) |
 | **Market focus selector** | Indices + individual stock (`JPPOWER.NS`) with live/EOD trend cards |
 | **Free-tier optimization** | Memory downcast, bar caps, slower polling (180s dashboard), hidden-tab pause |
 | **Process docs** | `DOCS_INDEX`, `RELEASE_RUNBOOK`, `BRANCH_DEPLOY_FLOW`, `BEGINNER_SYSTEM_GUIDE` |
@@ -117,7 +117,6 @@ Project active period: **Feb 20 – Mar 30, 2026** (~5 weeks of intensive develo
 | `GET /api/v1/ai-decision` | Gemini intraday or EOD outlook |
 | `GET /api/v1/expiry-calendar` | Live NSE/BSE expiry dates |
 | `GET /api/v1/expiry-zero-hero` | 3 PM expiry breakout snapshot |
-| `GET /api/v1/watchlist-snapshot` | Batched watchlist cards |
 | `GET /api/v1/market-focus` | Focus stock/index trend |
 | `GET /api/v1/checkpoints` | Timeline snapshots for a date |
 | `POST /api/v1/checkpoints/reconcile` | Manual EOD backfill |
