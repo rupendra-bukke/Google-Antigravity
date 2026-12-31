@@ -253,6 +253,18 @@ export default function Dashboard() {
 
     const loading = isLoading && !data;
 
+    // The free backend sleeps when idle and takes up to a minute to wake.
+    // If the first load is slow, say so instead of showing a blank page.
+    const [slowFirstLoad, setSlowFirstLoad] = useState(false);
+    useEffect(() => {
+        if (!loading) {
+            setSlowFirstLoad(false);
+            return;
+        }
+        const t = setTimeout(() => setSlowFirstLoad(true), 6000);
+        return () => clearTimeout(t);
+    }, [loading]);
+
     return (
         <div className="page-shell">
 
@@ -301,6 +313,15 @@ export default function Dashboard() {
                     onSync={handleSyncAll}
                 />
             </div>
+
+            {/* ── Backend waking up ── */}
+            {slowFirstLoad && !error && (
+                <div className="animate-fade-in rounded-2xl border border-bb-amber/40 bg-bb-amber/10 px-4 py-3">
+                    <p className="font-mono text-[12px] text-terminal-text">
+                        Waking the server. This can take up to a minute after a quiet spell.
+                    </p>
+                </div>
+            )}
 
             {/* ── Error ── */}
             {
