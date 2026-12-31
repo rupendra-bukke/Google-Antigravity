@@ -14,4 +14,4 @@ requests>=2.31
 # NOTE: tvdatafeed removed — uses Selenium, exceeds Render 512MB RAM.
 #       Code falls back to yfinance gracefully (market_data.py try/except).
 # NOTE: exchange_calendars removed — heavy dependency.
-#       Code uses NSE_HOLIDAYS_2026 manual set as fallback (market_data.py).
+#       NSE holidays come from services/market_calendar.py (update yearly).

@@ -21,6 +21,7 @@ from services.market_data import (
     fetch_multi_timeframe,
     fetch_multi_timeframe_at_time,
     is_indian_market_open,
+    is_nse_trading_day as market_is_nse_trading_day,
 )
 from services.decision_v2 import run_advanced_analysis
 from services.auth_guard import require_authenticated_user
@@ -81,18 +82,8 @@ def _today_ist() -> str:
 
 
 def _is_nse_trading_day(day: date_cls) -> bool:
-    """
-    Holiday-aware NSE session check for a specific IST date.
-    Falls back to Mon-Fri if exchange_calendars is unavailable.
-    """
-    try:
-        import exchange_calendars as xcals
-        import pandas as pd
-
-        cal = xcals.get_calendar("XNSE")
-        return bool(cal.is_session(pd.Timestamp(day)))
-    except Exception:
-        return day.weekday() < 5
+    """Holiday-aware NSE session check for a specific IST date (shared holiday list)."""
+    return market_is_nse_trading_day(day)
 
 
 def _last_nse_trading_day(on_or_before: date_cls) -> date_cls:
@@ -341,11 +332,16 @@ async def reconcile_missing_checkpoints(date_str: str | None = None) -> dict:
 
 
 @router.post("/reconcile")
-async def reconcile_checkpoints(date: str = Query(default=None)):
+async def reconcile_checkpoints(
+    date: str = Query(default=None),
+    x_checkpoint_cron_secret: str | None = Header(default=None, alias="X-Checkpoint-Cron-Secret"),
+):
     """
     Manual reconcile endpoint:
     POST /api/v1/checkpoints/reconcile?date=YYYY-MM-DD
+    Needs the X-Checkpoint-Cron-Secret header (same secret as the cron jobs).
     """
+    _require_cron_secret(x_checkpoint_cron_secret)
     result = await reconcile_missing_checkpoints(date_str=date)
     return {"status": "ok", **result}
 
@@ -464,11 +460,14 @@ async def run_catchup_sequential(checkpoint_ids: list[str]):
 async def trigger_checkpoint(
     checkpoint_id: str = Query(..., description="e.g. 0915, 0930, 1000"),
     symbol: str = Query(default="^NSEI"),
+    x_checkpoint_cron_secret: str | None = Header(default=None, alias="X-Checkpoint-Cron-Secret"),
 ):
     """
     Run V2 engine and save result to the specified checkpoint slot.
-    Called by APScheduler at market times, or manually for testing.
+    Manual testing only (the scheduler calls the capture function directly).
+    Needs the X-Checkpoint-Cron-Secret header (same secret as the cron jobs).
     """
+    _require_cron_secret(x_checkpoint_cron_secret)
     import traceback
 
     valid_ids = {cp["id"] for cp in CHECKPOINTS}
