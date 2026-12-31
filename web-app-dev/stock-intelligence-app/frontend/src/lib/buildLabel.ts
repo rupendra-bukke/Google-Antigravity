@@ -1,5 +1,6 @@
-/** Bumped each release — visible even when Vercel env vars are unset. */
-export const APP_RELEASE = "v2026.11.09-05";
+/** Build date (IST), set by next.config at build time, so the badge is never stale. */
+const BUILD_DATE = process.env.NEXT_PUBLIC_BUILD_DATE || "";
+export const APP_RELEASE = BUILD_DATE ? `v${BUILD_DATE}` : "local";
 
 const APP_BRANCH =
     process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_REF ||
