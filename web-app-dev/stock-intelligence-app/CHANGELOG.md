@@ -12,6 +12,7 @@ Version format:
 ## Unreleased
 
 ### Added
+- **Dev server sleeps when idle.** The market-hours self-ping is now off by default on the dev server (`APP_ENV=development`) and stays on for prod; `MARKET_KEEPALIVE=on/off` still overrides it. The scheduled AI snapshot and Data & AI Pulse / Tools Radar workflows now call prod only (dev shares the same stored data). Dev still wakes when you open the dev app or run a workflow by hand with target `dev`. Saves Render free hours and duplicate Gemini calls. Dev only for now.
 - **NSE holiday calendar for 2027**, kept in one place: `backend/services/market_calendar.py` (2026 and 2027 lists from NSE's own trading-holiday circulars). The backend (market open check, checkpoint jobs, AI snapshot jobs, market-hours self-wake, fallback expiry dates) and the Trading Desk market banner now read the same list; the frontend gets it from new route `GET /api/v1/market-calendar` and caches it for a day. The 2026 list is corrected too (it was approximate and missed several holidays, including Christmas). The backend logs a warning when the current year has no list. Add next year's list each December. Dev only for now.
 
 ### Fixed

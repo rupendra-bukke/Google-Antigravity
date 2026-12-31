@@ -290,7 +290,7 @@ async def lifespan(app: FastAPI):
     if keepalive_enabled() and keepalive_base_url():
         print(f"[SCHEDULER] market-hours keepalive on: self-ping every {KEEPALIVE_EVERY_MINUTES} min, 08:30-15:45 IST on trading days")
     else:
-        print("[SCHEDULER] market-hours keepalive off (MARKET_KEEPALIVE=off or no RENDER_EXTERNAL_URL)")
+        print("[SCHEDULER] market-hours keepalive off (dev server by default, MARKET_KEEPALIVE=off, or no RENDER_EXTERNAL_URL)")
     await _run_startup_eod_backfill()
     await _run_startup_career_pulse_backfill()
     await _run_startup_tools_radar_backfill()

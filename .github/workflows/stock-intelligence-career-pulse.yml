@@ -48,7 +48,9 @@ jobs:
           set -euo pipefail
 
           if [[ "${EVENT_NAME}" == "schedule" ]]; then
-            echo "targets=prod,dev" >> "$GITHUB_OUTPUT"
+            # Scheduled runs call prod only. Dev shares the same stored report;
+            # run this job by hand with target "dev" to test dev.
+            echo "targets=prod" >> "$GITHUB_OUTPUT"
           else
             case "${INPUT_TARGET}" in
               prod) echo "targets=prod" >> "$GITHUB_OUTPUT" ;;
