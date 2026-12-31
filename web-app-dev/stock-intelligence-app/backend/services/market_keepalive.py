@@ -10,7 +10,10 @@ through Render, so Render counts it as traffic and keeps the server up.
 Settings (all optional):
 - RENDER_EXTERNAL_URL: set by Render itself; the address the server calls.
 - MARKET_KEEPALIVE_URL: use this address instead (for example a custom domain).
-- MARKET_KEEPALIVE: set to "off" to turn the self-ping off.
+- MARKET_KEEPALIVE: "on" or "off". When not set, the self-ping is on for
+  prod and off for the dev server (APP_ENV=development), so dev sleeps when
+  nobody uses it and does not spend Render's free hours. Opening the dev app,
+  or running a workflow by hand with target "dev", still wakes it.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from datetime import datetime, time, timedelta, timezone
 
 import httpx
 
+from config import settings
 from services.market_data import is_nse_trading_day
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -32,7 +36,12 @@ KEEPALIVE_EVERY_MINUTES = 10
 
 
 def keepalive_enabled() -> bool:
-    return os.getenv("MARKET_KEEPALIVE", "on").strip().lower() not in {"off", "false", "0", "no"}
+    raw = os.getenv("MARKET_KEEPALIVE", "").strip().lower()
+    if raw in {"off", "false", "0", "no"}:
+        return False
+    if raw in {"on", "true", "1", "yes"}:
+        return True
+    return not settings.is_dev
 
 
 def keepalive_base_url() -> str:

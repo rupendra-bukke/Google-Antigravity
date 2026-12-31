@@ -24,15 +24,13 @@ logger = logging.getLogger(__name__)
 
 IST = pytz.timezone("Asia/Kolkata")
 
-# gemini-2.5-flash is the only model with free-tier quota on this project (20 RPD, 5 RPM)
-# gemini-2.0-flash shows 0/0 quota in AI Studio -> instant 429
-# Try multiple name variants because the exact preview ID changes over time
+# gemini-2.5-flash is the only model with free-tier quota on this project.
+# "gemini-flash-latest" is Google's moving alias, tried only if 2.5 Flash returns 404
+# (for example after Google retires it). Old preview and 1.5 names were removed:
+# they are retired and only returned 404s.
 GEMINI_MODELS = [
-    "gemini-2.5-flash",                    # GA name (preferred)
-    "gemini-2.5-flash-latest",             # latest alias
-    "gemini-2.5-flash-preview-04-17",      # known preview name
-    "gemini-2.5-flash-preview-05-20",      # newer preview
-    "gemini-1.5-flash-latest",             # last resort older model
+    "gemini-2.5-flash",
+    "gemini-flash-latest",
 ]
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 

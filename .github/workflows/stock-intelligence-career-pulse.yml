@@ -48,7 +48,9 @@ jobs:
           set -euo pipefail
 
           if [[ "${EVENT_NAME}" == "schedule" ]]; then
-            echo "targets=prod,dev" >> "$GITHUB_OUTPUT"
+            # Scheduled runs call prod only. Dev shares the same stored report;
+            # run this job by hand with target "dev" to test dev.
+            echo "targets=prod" >> "$GITHUB_OUTPUT"
           else
             case "${INPUT_TARGET}" in
               prod) echo "targets=prod" >> "$GITHUB_OUTPUT" ;;
@@ -153,3 +155,22 @@ jobs:
               *) echo "Unknown target: ${target}"; exit 1 ;;
             esac
           done
+
+      - name: Send failure alert (off until Telegram secrets are set)
+        if: failure()
+        shell: bash
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -z "${TELEGRAM_BOT_TOKEN}" || -z "${TELEGRAM_CHAT_ID}" ]]; then
+            echo "Failure alerts are off (no TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID secret)."
+            exit 0
+          fi
+          echo "::add-mask::${TELEGRAM_BOT_TOKEN}"
+          curl -sS --max-time 20 -o /dev/null -w "Telegram HTTP %{http_code}\n" \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=Trade-Craft: GitHub job failed: ${WORKFLOW_NAME}. ${RUN_URL}" || true

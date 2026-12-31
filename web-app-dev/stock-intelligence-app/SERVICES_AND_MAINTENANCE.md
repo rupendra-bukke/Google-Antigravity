@@ -240,7 +240,8 @@ These need no login, key or upkeep. If one is down, part of the data is just mis
 |-------|---------------|
 | **Render** (both services) | `GEMINI_API_KEY`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `AUTH_REQUIRED`, `CHECKPOINT_CRON_SECRET`, `APP_ENV`, `FINANCE_SHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `FINANCE_ALLOWED_EMAILS`, optional `FINANCE_PIN_HASH`, `FINANCE_PIN_RESET` |
 | **Vercel** (Production + Preview) | `BACKEND_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_APP_CHANNEL`, `NEXT_PUBLIC_APP_VERSION` |
-| **GitHub** (repo Actions secrets) | `CHECKPOINT_CRON_PROD_BASE_URL`, `CHECKPOINT_CRON_PROD_SECRET`, `CHECKPOINT_CRON_DEV_BASE_URL`, `CHECKPOINT_CRON_DEV_SECRET` |
+| **GitHub** (repo Actions secrets) | `CHECKPOINT_CRON_PROD_BASE_URL`, `CHECKPOINT_CRON_PROD_SECRET`, `CHECKPOINT_CRON_DEV_BASE_URL`, `CHECKPOINT_CRON_DEV_SECRET`, optional `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (failure alerts) |
+| **Render prod** (optional, failure alerts) | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` |
 
 The cron secret on each Render service must match the matching GitHub secret.
 
@@ -248,9 +249,9 @@ The cron secret on each Render service must match the matching GitHub secret.
 
 ## 8. Keeping things alive without you (ideas for later, not built yet)
 
-These are recommendations only. Only idea 2 has been built so far.
+These are recommendations only. Ideas 1 and 2 have been built so far.
 
-1. **Alert on failure, loudly.** Add a step to the Keepalive workflow that opens a GitHub issue when a run fails. An issue sends an email and stays open until fixed, so a red run cannot go unnoticed for months again.
+1. **Alert on failure, loudly.** *Built on 2026-12-31, off until set up:* every scheduled workflow sends a Telegram message when it fails, and the prod server checks at 15:42 IST on trading days that today's 7 checkpoints and 2 AI snapshots exist, sending one message listing anything missing (`backend/services/alerts.py`). To turn it on: create a bot with Telegram's @BotFather, send it any message, get your chat id, then add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to the Render prod service and as GitHub Actions secrets. Test with `POST /api/v1/alerts/test` (cron secret header). `/health` shows `alerts: on/off` and the last daily check.
 2. **Stop GitHub's 60-day switch-off.** *Built on 2026-12-13:* `stock-intelligence-heartbeat.yml` commits the date to `.github/heartbeat.txt` on the 1st of each month. Trade-off: one extra commit a month in the history.
 3. **A second alarm clock outside GitHub.** A free outside scheduler (for example, cron-job.org) can call `/health/keepalive` twice a week with the `X-Checkpoint-Cron-Secret` header. If GitHub ever switches off the jobs, Supabase and Upstash still get their visits. Keep it to a few calls a week so it does not use up Render's free hours.
 4. **Check more things in the keepalive.** Extend `/health/keepalive` to also read one cell from the finance Sheet (catches a disabled service account key early). A Gemini check is possible but uses daily quota, so it should stay optional.

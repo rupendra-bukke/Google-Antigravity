@@ -238,7 +238,6 @@ Main endpoints:
 - `GET /api/v1/analyze`
   - Output: price, indicators, signal summary, candles.
 
-- `GET /api/v1/watchlist-snapshot`
   - Output: batched index cards for watchlist screen.
 
 - `GET /api/v1/advanced-analyze`
