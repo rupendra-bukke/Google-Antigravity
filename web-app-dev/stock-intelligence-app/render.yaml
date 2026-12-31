@@ -16,5 +16,5 @@ services:
       - key: DEFAULT_SYMBOL
         value: "^NSEI"
       - key: PYTHON_VERSION
-        value: "3.11.0"
+        value: "3.14.3"
     plan: free
