@@ -31,6 +31,7 @@ from services.learning_report import generate_learning_report, start_week_report
 from services.tools_radar import run_tools_radar, start_from_cron as start_tools_radar_from_cron, start_on_startup as start_tools_radar_on_startup
 from services.market_data import is_nse_trading_day
 from services.keepalive import ping_supabase_auth, ping_upstash_redis
+from services.alerts import alerts_allowed_here, alerts_configured, last_daily_check, run_daily_check, send_alert
 from services.market_keepalive import (
     KEEPALIVE_EVERY_MINUTES,
     keepalive_base_url,
@@ -238,6 +239,25 @@ scheduler.add_job(
 )
 
 
+async def _run_daily_check():
+    """After the close jobs: alert if today's checkpoints or AI snapshots are missing (see services/alerts.py)."""
+    today_ist = datetime.now(IST).date()
+    if not is_nse_trading_day(today_ist):
+        return
+    result = await run_daily_check()
+    print(f"[DAILY-CHECK] status={result.get('status')} missing={result.get('missing')} alert={result.get('alert')}")
+
+
+scheduler.add_job(
+    _run_daily_check,
+    CronTrigger(timezone=SCHEDULER_TZ, day_of_week="mon-fri", hour=15, minute=42),
+    id="daily_check_1542",
+    replace_existing=True,
+    misfire_grace_time=1800,
+    coalesce=True,
+)
+
+
 async def _run_startup_eod_backfill():
     """Fill latest EOD cache on startup if the scheduled 15:30 run was missed."""
     try:
@@ -350,7 +370,27 @@ async def health_check():
             for job in scheduler.get_jobs()
         ],
         "server_time_ist": now_ist,
+        "alerts": "on" if (alerts_configured() and alerts_allowed_here()) else "off",
+        "daily_check": last_daily_check(),
     }
+
+
+@app.post("/api/v1/alerts/test", tags=["system"])
+async def alerts_test(
+    x_checkpoint_cron_secret: str | None = Header(default=None, alias="X-Checkpoint-Cron-Secret"),
+):
+    """Send one test alert, to check the Telegram settings. Needs the cron secret."""
+    _require_cron_secret(x_checkpoint_cron_secret)
+    return await send_alert("test alert. If you can read this, failure alerts are set up.")
+
+
+@app.post("/api/v1/alerts/daily-check", tags=["system"])
+async def alerts_daily_check(
+    x_checkpoint_cron_secret: str | None = Header(default=None, alias="X-Checkpoint-Cron-Secret"),
+):
+    """Run the end-of-day missing-data check now. Needs the cron secret."""
+    _require_cron_secret(x_checkpoint_cron_secret)
+    return await run_daily_check()
 
 
 @app.get("/health/keepalive", tags=["system"])
