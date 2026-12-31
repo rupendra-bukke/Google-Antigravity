@@ -25,11 +25,11 @@ const SYMBOL_META: Record<string, string> = {
 };
 
 const navItems = [
+    { label: "Tools Radar", id: "tools" as const, path: "/tools", Icon: IconRadar },
     { label: "Trading Desk", id: "dashboard" as const, path: "/", Icon: IconDashboard },
     { label: "Watchlist", id: "watchlist" as const, path: "/watchlist", Icon: IconWatchlist },
     { label: "History", id: "history" as const, path: "/history", Icon: IconHistory },
     { label: "Data & AI Pulse", id: "pulse" as const, path: "/pulse", Icon: IconPulse },
-    { label: "Tools Radar", id: "tools" as const, path: "/tools", Icon: IconRadar },
     // Finance shows only for accounts the backend allows (FINANCE_ALLOWED_EMAILS).
     { label: "Finance", id: "finance" as const, path: "/finance", Icon: IconFinance, ownerOnly: true },
     { label: "Settings", id: "settings" as const, path: "/settings", Icon: IconSettings },
