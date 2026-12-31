@@ -12,6 +12,8 @@ import asyncio
 import logging
 
 import numpy as np
+import time as time_mod
+
 import pandas as pd
 import pytz
 import yfinance as yf
@@ -147,15 +149,41 @@ async def fetch_intraday(
         logger.warning("TradingView empty for %s %s, trying yfinance fallback", symbol, interval)
 
     # ── 2. Fallback: yfinance ───────────────────────────────────
-    ticker = yf.Ticker(symbol)
-    df = ticker.history(
-        period=period,
-        interval=interval,
-        auto_adjust=False,
-        actions=False,
-        prepost=False,
-    )
+    key = (symbol, interval, period)
+    now = time_mod.monotonic()
+    if now < _yf_cooldown_until:
+        cached = _cached_frame(key, now)
+        if cached is not None:
+            logger.warning("yfinance cooling down after a rate limit; serving cached %s %s", symbol, interval)
+            return cached
+
+    df = pd.DataFrame()
+    last_error: Exception | None = None
+    for attempt, wait in enumerate(_YF_RETRY_WAITS + (None,)):
+        try:
+            # yfinance blocks; run it in a thread so other requests keep moving.
+            df = await asyncio.to_thread(_yf_history_sync, symbol, interval, period)
+            last_error = None
+        except Exception as exc:
+            last_error = exc
+            df = pd.DataFrame()
+            if not _is_rate_limit(exc):
+                break
+            _start_yf_cooldown()
+            if wait is None:
+                break
+            logger.warning("yfinance rate limit for %s %s (attempt %d); retrying in %ss", symbol, interval, attempt + 1, wait)
+            await asyncio.sleep(wait)
+            continue
+        break
+
     if df.empty:
+        cached = _cached_frame(key, time_mod.monotonic())
+        if cached is not None:
+            logger.warning("yfinance gave no data for %s %s (%s); serving cached copy", symbol, interval, type(last_error).__name__ if last_error else "empty")
+            return cached
+        if last_error is not None:
+            raise last_error
         raise ValueError(f"No data for '{symbol}' at {interval} from TV or yfinance.")
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
@@ -163,7 +191,58 @@ async def fetch_intraday(
     for col in required:
         if col not in df.columns:
             raise ValueError(f"Missing column '{col}' in yfinance data.")
-    return _optimize_ohlcv_frame(df[required])
+    out = _optimize_ohlcv_frame(df[required])
+    _store_frame(key, out)
+    return out.copy()
+
+
+# ── yfinance rate-limit handling ──────────────────────────────
+# Yahoo often rate-limits cloud servers. On a rate limit we retry twice, pause
+# all yfinance calls for a minute, and serve the last good copy (up to 30 min old)
+# instead of an error. The cache lives in memory only.
+_YF_RETRY_WAITS = (2, 5)
+_YF_COOLDOWN_SECONDS = 60
+_YF_CACHE_MAX_AGE_SECONDS = 30 * 60
+_YF_CACHE_MAX_ITEMS = 60
+_yf_cooldown_until = 0.0
+_yf_last_good: dict[tuple[str, str, str], tuple[float, pd.DataFrame]] = {}
+
+
+def _yf_history_sync(symbol: str, interval: str, period: str) -> pd.DataFrame:
+    return yf.Ticker(symbol).history(
+        period=period,
+        interval=interval,
+        auto_adjust=False,
+        actions=False,
+        prepost=False,
+    )
+
+
+def _is_rate_limit(exc: Exception) -> bool:
+    text = f"{type(exc).__name__} {exc}".lower()
+    return "ratelimit" in text or "rate limit" in text or "too many requests" in text or "429" in text
+
+
+def _start_yf_cooldown() -> None:
+    global _yf_cooldown_until
+    _yf_cooldown_until = time_mod.monotonic() + _YF_COOLDOWN_SECONDS
+
+
+def _cached_frame(key: tuple[str, str, str], now: float) -> pd.DataFrame | None:
+    item = _yf_last_good.get(key)
+    if not item:
+        return None
+    saved_at, frame = item
+    if now - saved_at > _YF_CACHE_MAX_AGE_SECONDS:
+        return None
+    return frame.copy()
+
+
+def _store_frame(key: tuple[str, str, str], frame: pd.DataFrame) -> None:
+    _yf_last_good[key] = (time_mod.monotonic(), frame)
+    if len(_yf_last_good) > _YF_CACHE_MAX_ITEMS:
+        oldest = min(_yf_last_good, key=lambda k: _yf_last_good[k][0])
+        _yf_last_good.pop(oldest, None)
 
 
 async def fetch_multi_timeframe(symbol: str = "^NSEI", include_1m: bool = True) -> dict[str, pd.DataFrame]:
