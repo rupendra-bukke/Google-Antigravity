@@ -17,20 +17,11 @@ import pytz
 import yfinance as yf
 from datetime import date as date_cls, datetime, time, timezone
 
+from services.market_calendar import is_nse_holiday, nse_holiday_name
+
 logger = logging.getLogger(__name__)
 
-NSE_HOLIDAYS_2026 = {
-    "2026-01-26",  # Republic Day
-    "2026-03-03",  # Holi (Dhuleti)
-    "2026-04-02",  # Good Friday / Ram Navami
-    "2026-04-14",  # Dr Ambedkar Jayanti
-    "2026-05-01",  # Maharashtra Day
-    "2026-08-15",  # Independence Day
-    "2026-10-02",  # Gandhi Jayanti
-    "2026-10-20",  # Diwali Laxmi Pujan (approx)
-    "2026-10-21",  # Diwali Balipratipada (approx)
-    "2026-11-18",  # Guru Nanak Jayanti (approx)
-}
+# NSE holidays live in services/market_calendar.py (one list for the whole app).
 
 # ── TradingView configuration ─────────────────────────────────────────────────
 
@@ -387,28 +378,16 @@ def get_latest_price(df: pd.DataFrame) -> float:
 
 
 def is_nse_trading_day(day: date_cls) -> bool:
-    """Return True only for actual NSE trading days."""
-    day_str = day.isoformat()
-    if day_str in NSE_HOLIDAYS_2026:
-        return False
+    """Return True only for actual NSE trading days (weekday and not a listed holiday)."""
     if day.weekday() >= 5:
         return False
-
-    try:
-        import exchange_calendars as xcals
-        import pandas as pd
-
-        cal = xcals.get_calendar("XNSE")
-        return bool(cal.is_session(pd.Timestamp(day)))
-    except Exception:
-        return True
+    return not is_nse_holiday(day)
 
 
 def is_indian_market_open(dt: datetime) -> tuple[bool, str]:
     """
     Check if the Indian stock market (NSE) is currently open.
-    Uses a shared trading-day helper with a manual holiday list and, when
-    available, exchange_calendars for calendar confirmation.
+    Uses the shared NSE holiday list in services/market_calendar.py.
     Market hours: 09:15 to 15:30 IST.
     """
     ist = pytz.timezone("Asia/Kolkata")
@@ -416,8 +395,9 @@ def is_indian_market_open(dt: datetime) -> tuple[bool, str]:
     today = now_ist.date()
     today_str = today.isoformat()
 
-    if today_str in NSE_HOLIDAYS_2026:
-        return False, f"Market is CLOSED - NSE Holiday ({today_str})"
+    holiday = nse_holiday_name(today)
+    if holiday:
+        return False, f"Market is CLOSED - NSE Holiday: {holiday} ({today_str})"
     if now_ist.weekday() >= 5:
         return False, f"Market is CLOSED ({now_ist.strftime('%A')})"
     if not is_nse_trading_day(today):

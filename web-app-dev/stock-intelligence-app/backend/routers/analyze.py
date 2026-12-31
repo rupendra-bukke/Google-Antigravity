@@ -45,6 +45,7 @@ from services.ai_decision import (
 from services.stock_focus import get_stock_focus_outlook
 from services.stock_search import search_stocks, is_valid_symbol, lookup_label, _ensure_nse_list
 from services.auth_guard import require_authenticated_user
+from services.market_calendar import market_calendar_payload
 from config import settings
 
 router = APIRouter(prefix="/api/v1", tags=["analyze"], dependencies=[Depends(require_authenticated_user)])
@@ -148,8 +149,17 @@ def _last_weekday_of_month(year: int, month: int, weekday: int) -> date:
     return d
 
 
-def _fallback_next_expiry_date(now_ist: datetime, expiry_weekday: int, mode: str = "weekly") -> date:
-    today = now_ist.date()
+def _expiry_on_trading_day(day: date) -> date:
+    """NSE/BSE move an expiry that falls on a holiday to the previous trading day."""
+    probe = day
+    for _ in range(10):
+        if market_is_nse_trading_day(probe):
+            return probe
+        probe -= timedelta(days=1)
+    return day
+
+
+def _raw_fallback_expiry(today: date, expiry_weekday: int, mode: str) -> date:
     if mode == "monthly_last":
         candidate = _last_weekday_of_month(today.year, today.month, expiry_weekday)
         if candidate >= today:
@@ -158,9 +168,19 @@ def _fallback_next_expiry_date(now_ist: datetime, expiry_weekday: int, mode: str
         next_year = today.year + 1 if today.month == 12 else today.year
         return _last_weekday_of_month(next_year, next_month, expiry_weekday)
 
-    weekday = now_ist.weekday()
-    diff_days = (expiry_weekday - weekday + 7) % 7
-    return (now_ist + timedelta(days=diff_days)).date()
+    diff_days = (expiry_weekday - today.weekday() + 7) % 7
+    return today + timedelta(days=diff_days)
+
+
+def _fallback_next_expiry_date(now_ist: datetime, expiry_weekday: int, mode: str = "weekly") -> date:
+    """Next expiry by weekday rule, used only when the NSE/BSE expiry API fails."""
+    today = now_ist.date()
+    raw = _raw_fallback_expiry(today, expiry_weekday, mode)
+    shifted = _expiry_on_trading_day(raw)
+    if shifted >= today:
+        return shifted
+    # This cycle's expiry moved to a day already past; use the next cycle.
+    return _expiry_on_trading_day(_raw_fallback_expiry(raw + timedelta(days=1), expiry_weekday, mode))
 
 
 def _fallback_next_expiry_iso(now_ist: datetime, expiry_weekday: int, mode: str = "weekly") -> str:
@@ -1388,6 +1408,12 @@ async def market_focus(
     payload["options_count"] = len(MARKET_FOCUS_OPTIONS)
     payload["served_at"] = now.astimezone(IST).isoformat()
     return payload
+
+@router.get("/market-calendar")
+async def market_calendar():
+    """NSE weekday holidays for last, this and next year (frontend market banner)."""
+    return market_calendar_payload(datetime.now(IST).year)
+
 
 @router.get("/expiry-calendar")
 async def expiry_calendar(refresh: bool = Query(False, description="Force refresh from exchange APIs")):

@@ -61,7 +61,7 @@ This document captures the DEV -> PROD release flow for `stock-intelligence-app`
   - Market open/closed banner behavior
 
 4. Critical checks
-- Manual checkpoint trigger:
+- Manual checkpoint trigger (needs the `X-Checkpoint-Cron-Secret` header):
   - `POST /api/v1/checkpoints/trigger?checkpoint_id=0915&symbol=^NSEI`
 - If unattended timeline capture is enabled, also validate the secure cron endpoints locally or on the dev backend:
   - `GET /api/v1/checkpoints/cron-capture?checkpoint_id=0915&historical=true`
@@ -162,7 +162,7 @@ curl "http://localhost:8000/api/v1/checkpoints?symbol=^NSEI"
 curl "http://localhost:8000/api/v1/checkpoints/diag"
 
 # Optional manual checkpoint trigger
-curl -X POST "http://localhost:8000/api/v1/checkpoints/trigger?checkpoint_id=0915&symbol=^NSEI"
+curl -X POST -H "X-Checkpoint-Cron-Secret: %CHECKPOINT_CRON_SECRET%" "http://localhost:8000/api/v1/checkpoints/trigger?checkpoint_id=0915&symbol=^NSEI"
 
 # 4) Frontend setup + run (Terminal 3)
 cd /d d:\GitHub\Google-Antigravity\web-app-dev\stock-intelligence-app\frontend

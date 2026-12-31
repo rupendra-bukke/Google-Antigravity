@@ -12,6 +12,14 @@ Version format:
 ## Unreleased
 
 ### Added
+- **NSE holiday calendar for 2027**, kept in one place: `backend/services/market_calendar.py` (2026 and 2027 lists from NSE's own trading-holiday circulars). The backend (market open check, checkpoint jobs, AI snapshot jobs, market-hours self-wake, fallback expiry dates) and the Trading Desk market banner now read the same list; the frontend gets it from new route `GET /api/v1/market-calendar` and caches it for a day. The 2026 list is corrected too (it was approximate and missed several holidays, including Christmas). The backend logs a warning when the current year has no list. Add next year's list each December. Dev only for now.
+
+### Fixed
+- Checkpoint jobs ignored NSE holidays (`routers/checkpoints.py` only checked Monday to Friday). They now skip holidays like the rest of the backend.
+- Fallback expiry dates (used only when the NSE/BSE expiry API fails) move to the previous trading day when the expiry falls on a holiday.
+
+### Security
+- `POST /api/v1/checkpoints/trigger` and `POST /api/v1/checkpoints/reconcile` worked without sign-in. Both now need the `X-Checkpoint-Cron-Secret` header (the existing `CHECKPOINT_CRON_SECRET`, same as the cron endpoints). No workflow or page called them, so nothing else changes.
 - Tools Radar is now the first item in the left menu (above Trading Desk). The app still opens on Trading Desk after sign-in. Frontend only. Dev only for now.
 - Tools Radar: 9 more GitHub searches: Microsoft Fabric, Azure Data Explorer, Kusto, and curated "awesome" lists for Power BI, Databricks, Spark, data engineering, n8n and MCP servers. Each weekly edition now includes one curated list when one fits. The daily scan takes about 2 minutes instead of 70 seconds. Dev only for now.
 - **Watchlist stock search**: a search box under the Watchlist selector finds any NSE or BSE stock by name or symbol (e.g. "tata motors", "ITC") and loads the same sections below (today, next day, next week, levels, news) for it. Picked stocks stay as removable "SEARCHED" chips (last 5, saved in this browser only). Search matches locally against the public NSE equity list (downloaded at most once a week, cached in Upstash `stock_search:nse_list:v1`); Yahoo Finance search is used only when that finds nothing (cached per query 24 h, 10 min cooldown after a 429). Typing is debounced (350 ms, 2+ characters). New route `GET /api/v1/market-focus-search?q=`; `GET /api/v1/market-focus` now also accepts any `SYMBOL.NS` / `SYMBOL.BO`. Dev only for now.

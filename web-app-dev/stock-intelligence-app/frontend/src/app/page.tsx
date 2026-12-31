@@ -20,6 +20,7 @@ import ISTClock from "./components/ISTClock";
 import ExpiryBanner from "./components/ExpiryBanner";
 import TraderJourneyLine from "./components/TraderJourneyLine";
 import { triggerDashboardRefresh } from "@/lib/dashboardRefresh";
+import { useNseHolidays, type NseHolidays } from "@/lib/marketCalendar";
 
 const CandlestickChart = dynamic(() => import("./components/CandlestickChart"), {
     ssr: false,
@@ -82,7 +83,7 @@ interface AnalyzeData {
 const API_BASE = "/api";
 
 /* ── Frontend NSE Market Status (does NOT need backend) ── */
-function getNseMarketStatus(): { isOpen: boolean; message: string } {
+function getNseMarketStatus(holidays: NseHolidays): { isOpen: boolean; message: string } {
     // IST = UTC+5:30
     const now = new Date();
     const istOffset = 5.5 * 60 * 60 * 1000;
@@ -101,22 +102,11 @@ function getNseMarketStatus(): { isOpen: boolean; message: string } {
     const h12 = hh % 12 || 12;
     const stamp = `${dd}-${mo}-${yyyy} ${String(h12).padStart(2, "0")}:${String(mm).padStart(2, "0")} ${period}`;
 
-    // ── NSE Public Holidays 2026 (holiday-aware frontend check) ──────────────
-    const NSE_HOLIDAYS_2026 = new Set([
-        "2026-01-26", // Republic Day
-        "2026-03-03", // Holi (Dhuleti)
-        "2026-04-02", // Good Friday / Ram Navami
-        "2026-04-14", // Dr Ambedkar Jayanti
-        "2026-05-01", // Maharashtra Day
-        "2026-08-15", // Independence Day
-        "2026-10-02", // Gandhi Jayanti
-        "2026-10-20", // Diwali Laxmi Pujan (approx)
-        "2026-10-21", // Diwali Balipratipada (approx)
-        "2026-11-18", // Guru Nanak Jayanti (approx)
-    ]);
+    // NSE holidays come from the backend's shared list (lib/marketCalendar.ts).
     const todayISO = `${yyyy}-${mo}-${dd}`;
-    if (NSE_HOLIDAYS_2026.has(todayISO)) {
-        return { isOpen: false, message: `Market is CLOSED — 🎉 NSE Holiday (${stamp})` };
+    const holidayName = holidays[todayISO];
+    if (holidayName) {
+        return { isOpen: false, message: `Market is CLOSED — 🎉 NSE Holiday: ${holidayName} (${stamp})` };
     }
 
     if (day === 0 || day === 6) {
@@ -136,6 +126,7 @@ function getNseMarketStatus(): { isOpen: boolean; message: string } {
 export default function Dashboard() {
     const { selectedSymbol, setSelectedSymbol } = useSymbol();
     const { settings, updateSettings } = useSettings();
+    const nseHolidays = useNseHolidays();
     const [data, setData] = useState<AnalyzeData | null>(null);
     const [chartCandles, setChartCandles] = useState<OhlcBar[]>([]);
     const [chartLoading, setChartLoading] = useState(false);
@@ -325,7 +316,7 @@ export default function Dashboard() {
 
             {/* ── Market Status Banner — uses frontend clock so it works even when backend is down ── */}
             {(() => {
-                const { isOpen, message } = getNseMarketStatus();
+                const { isOpen, message } = getNseMarketStatus(nseHolidays);
                 return <MarketStatusBanner isOpen={isOpen} message={message} />;
             })()}
 
