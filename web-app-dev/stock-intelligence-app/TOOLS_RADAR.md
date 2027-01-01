@@ -1,26 +1,49 @@
 # Tools Radar
 
-A page in the app (left menu: **Tools Radar**, route `/tools`) that finds free tools, useful GitHub repos and changes to the free tiers this app runs on.
+A page in the app (first item in the left menu, route `/tools`) for a BI developer becoming an AI-enabled analytics engineer.
 
 It is not Data & AI Pulse. Pulse answers "what should I learn next?". Tools Radar answers "what free tools exist right now, and how can I use or learn them?".
+
+## Requirement
+
+Each week the page answers three questions:
+
+1. **New this week:** is there a new free tool (automation like n8n, data / BI, AI, small web apps) that I could use for Power BI, Databricks / PySpark, Grafana with ADX / KQL, or my own web app? No genuinely useful new free tool should be missed.
+2. **Learn:** which established free tools and GitHub repos should I learn from, and what is my first step?
+3. **Watch:** is anything I depend on about to stop being free?
+
+Each new tool gets a short card: what it is, its free tier and the catch, which part of my stack it fits, how it helps, what to do first, and its links (site, GitHub, discussion).
+
+A good pick has a real free tier or is open source, fits my stack, can be tried in under an hour, isn't hype, and hasn't been shown in the last 8 weeks.
+
+Freshness: a new edition every Monday; latest finds and the official free-plan check every day.
 
 ## What the page shows
 
 | Tab | What is in it | How often |
 |---|---|---|
-| Top picks | Up to 5 new tools launched or added to a free list in the last 2 weeks | Weekly edition |
+| New this week | Up to 5 new free tools, best fit first, each with a fit score (0-100) | Weekly edition |
 | Worth knowing | 2 to 3 established free tools you may not know yet | Weekly edition |
-| GitHub repos | 4 to 6 repos: learning repos, templates and new tools for your stack | Weekly edition |
-| Your tools | Free-tier status of GitHub, Vercel, Render, Supabase, Upstash and Gemini | Weekly edition |
-| Latest finds | Raw new repos, Show HN launches and free-for.dev list edits, not reviewed | Daily |
+| GitHub repos | 4 to 6 repos: learning repos, curated lists, templates and tools for your stack | Weekly edition |
+| Your tools | Free-plan status of GitHub, Vercel, Render, Supabase, Upstash and Gemini: official page check, changed lines, and headlines | Official check daily, summary weekly |
+| Latest finds | New tools (scored), new repos and free-for.dev list edits, not reviewed | Daily |
 
-Each tool card has: what it does, the free tier, the catch, how it helps you, 2 or 3 steps to start, and a link. Each repo card has stars, language, last update, why it is useful and how to use it.
+## Fit score
+
+Rule based, no AI (`fit_score` in `backend/services/tools_radar.py`). Up to 60 points for matching the stack words in `STACK_TERMS` (Power BI, Databricks, KQL, Grafana, n8n and so on), where broad words like "AI", "agent" or "open source" add at most 14 together. Up to 20 points for attention (GitHub stars or Hacker News points) and up to 20 for freshness, both scaled down when the stack fit is weak. Anything in `BLOCK_TERMS` (captcha bypass, crypto bots, games and similar) scores 0. Gemini sees the score as a hint and picks from the best 40.
+
+## Official free-plan check
+
+`backend/services/tools_radar_freetier.py` reads each tool's own pricing page and free-plan page every day (12 pages), keeps only the lines that state a limit or rule (a number plus words like free, hours, GB, requests, pause), and compares them with the last saved copy. Added or removed lines are saved as an official change for 60 days and shown on the Your tools tab. The first run saves a baseline, so changes show from the second day. Pages built only by scripts, or that block the check, show "Couldn't read". News headlines can only make a tool "Watch"; a confirmed change needs the official page.
 
 ## Where the data comes from (all free, no keys)
 
 | Source | Used for | Limit |
 |---|---|---|
-| GitHub Search API | New repos (AI agents, MCP, LLM, self-hosted), active repos for n8n, Databricks, PySpark, Power BI, Microsoft Fabric, KQL / Azure Data Explorer, Grafana, data engineering, and curated "awesome" lists (Power BI, Databricks, Spark, data engineering, n8n, MCP servers) | 10 searches a minute without a token. The scan spaces its 20 searches out (about 2 minutes). Optional Render setting `TOOLS_RADAR_GITHUB_TOKEN` (a read-only token) makes it faster. |
+| GitHub Search API | New repos (AI agents, MCP, LLM, self-hosted), active repos for n8n, Databricks, PySpark, Power BI, Microsoft Fabric, KQL / Azure Data Explorer, Grafana, data engineering, and curated "awesome" lists (Power BI, Databricks, Spark, data engineering, n8n, MCP servers) | 10 searches a minute without a token. The scan spaces its 23 searches out (about 2.5 minutes). Optional Render setting `TOOLS_RADAR_GITHUB_TOKEN` (a read-only token) makes it faster. |
+| Google News RSS (launch searches) | Tools launched in the last week for automation, AI, data / BI, and Databricks / Fabric / Power BI / Grafana free offers | No key |
+| Product Hunt feed | New products of the last week (optional; skipped if the feed fails) | No key |
+| Official pricing and free-plan pages | The daily free-plan check for the tools the app runs on | 12 page reads a day |
 | Hacker News search (Algolia) | Show HN launches from the last 10 days; "free tier" stories from the last 14 days | No key, generous limits |
 | free-for.dev list | Catalog of established free tools; its last 14 days of commits show tools added, removed or with a changed free tier | Raw file: no limit. Commits: about 10 GitHub API calls a run (60 an hour without a token) |
 | Google News RSS | Pricing and free-tier news for each tool the app runs on | No key |
@@ -38,7 +61,7 @@ Items shown in an edition are not picked again for 8 weeks, so each week brings 
 
 ## Where it is kept
 
-Upstash Redis keys `tools_radar:v2:*` (edition per ISO week for 21 days, latest edition for 60 days, latest finds for 3 days, shown history for 120 days). Dev and prod share the same Upstash database, so they show the same edition. A few small reads and writes a day, far inside the free 500,000 commands a month.
+Upstash Redis keys `tools_radar:v3:*`, official check `tools_radar:freetier:v1:*` (edition per ISO week for 21 days, latest edition for 60 days, latest finds for 3 days, shown history for 120 days). Dev and prod share the same Upstash database, so they show the same edition. A few small reads and writes a day, far inside the free 500,000 commands a month.
 
 ## Change what it looks for
 
@@ -47,7 +70,9 @@ Edit `backend/services/tools_radar_profile.py`: the tools in use and their free 
 ## Files
 
 - `backend/services/tools_radar.py`: collection, ranking prompt, cache
-- `backend/services/tools_radar_profile.py`: what to look for
+- `backend/services/tools_radar_profile.py`: what to look for (stack words, searches, launch news, blocked words)
+- `backend/services/tools_radar_freetier.py`: the daily official free-plan page check
+- `backend/tests/test_tools_radar.py`: tests for the fit score, page check and status rules
 - `backend/routers/tools_radar.py`: `GET /api/v1/tools-radar`, `POST /api/v1/tools-radar/refresh`
 - `backend/main.py`: scheduler job, startup catch-up, cron endpoint
 - `frontend/src/app/tools/page.tsx`: the page

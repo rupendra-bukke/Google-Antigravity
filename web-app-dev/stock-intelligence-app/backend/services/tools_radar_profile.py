@@ -105,6 +105,9 @@ GITHUB_QUERIES: list[dict] = [
     {"q": "topic:ai-agents created:>{d45} stars:>80", "area": "AI", "kind": "new"},
     {"q": "topic:llm created:>{d45} stars:>150", "area": "AI", "kind": "new"},
     {"q": "topic:self-hosted created:>{d45} stars:>60", "area": "BUILD", "kind": "new"},
+    {"q": "topic:workflow-automation created:>{d45} stars:>40", "area": "AUTOMATION", "kind": "new"},
+    {"q": "topic:data-engineering created:>{d45} stars:>40", "area": "DATA", "kind": "new"},
+    {"q": "topic:business-intelligence created:>{d60} stars:>25", "area": "DATA", "kind": "new"},
     {"q": "topic:n8n pushed:>{d60} stars:>40", "area": "AUTOMATION", "kind": "learn"},
     {"q": "topic:databricks pushed:>{d60} stars:>30", "area": "DATA", "kind": "learn"},
     {"q": "topic:pyspark pushed:>{d60} stars:>60", "area": "DATA", "kind": "learn"},
@@ -122,6 +125,49 @@ GITHUB_QUERIES: list[dict] = [
     {"q": "awesome in:name n8n stars:>100", "area": "AUTOMATION", "kind": "list"},
     {"q": "awesome in:name topic:mcp stars:>500", "area": "AI", "kind": "list"},
 ]
+
+# News searches for tools launched in the last week (Google News RSS, no key).
+# They catch launches that never reach Hacker News or GitHub search.
+LAUNCH_NEWS_QUERIES: list[tuple[str, str]] = [
+    ("AUTOMATION", '("workflow automation" OR "open-source automation" OR "n8n alternative" OR "Zapier alternative") (launch OR launches OR released OR "free tier" OR "open source") when:7d'),
+    ("AI", '("AI agent" OR "AI assistant" OR MCP OR "LLM") (launches OR released OR "open source" OR "free tier") developer tool when:7d'),
+    ("DATA", '("data engineering" OR "data pipeline" OR "analytics" OR "BI tool" OR dashboard) (launches OR released) ("free tier" OR "open source" OR free) when:7d'),
+    ("DATA", '(Databricks OR "Microsoft Fabric" OR "Power BI" OR Grafana OR "Azure Data Explorer") (free OR "free edition" OR "free tier" OR preview OR "generally available") when:7d'),
+]
+
+# Product Hunt's public feed: new products every day. Optional; skipped if it fails.
+PRODUCT_HUNT_FEED = "https://www.producthunt.com/feed"
+
+# How well a candidate fits this stack. Matched in name, description and topics
+# (whole words, case ignored). The fit score on each card starts from these.
+STACK_TERMS: dict[str, int] = {
+    "power bi": 12, "dax": 9, "power query": 8, "microsoft fabric": 10, "fabric": 5,
+    "databricks": 12, "pyspark": 10, "spark": 7, "delta lake": 8, "unity catalog": 8,
+    "kql": 10, "kusto": 10, "azure data explorer": 10, "grafana": 9, "azure": 4,
+    "n8n": 10, "automation": 8, "workflow": 6, "scheduler": 5, "cron": 4, "zapier": 5,
+    "sql": 6, "python": 5, "notebook": 5, "etl": 7, "elt": 7, "pipeline": 5, "dbt": 6,
+    "dashboard": 6, "analytics": 5, "bi": 5, "semantic layer": 6, "data": 3, "lakehouse": 7,
+    "agent": 5, "agents": 5, "mcp": 6, "llm": 4, "rag": 5, "vector": 4, "copilot": 4,
+    "fastapi": 4, "next.js": 4, "redis": 4, "postgres": 4, "supabase": 4, "self-hosted": 3,
+    "open source": 3, "open-source": 3, "free tier": 4, "free plan": 4, "free": 2,
+}
+
+# Broad words that many unrelated projects use. Together they add at most
+# GENERIC_CAP points, so a repo tagged "ai, agent, llm, mcp" can't outrank a
+# real Power BI or Databricks tool.
+GENERIC_TERMS = {
+    "agent", "agents", "mcp", "llm", "rag", "vector", "copilot", "data", "free", "free tier",
+    "free plan", "open source", "open-source", "self-hosted", "python", "fastapi", "next.js",
+    "redis", "postgres", "supabase", "analytics", "dashboard", "pipeline", "notebook", "azure",
+}
+GENERIC_CAP = 14
+
+# Never pick these, whatever the score.
+BLOCK_TERMS = (
+    "captcha", "bypass", "undetect", "anti-detect", "stealth scrap", "crypto", "token sale",
+    "trading bot", "casino", "betting", "nsfw", "uncensored", "jailbreak", "game", "porn",
+    "data broker", "spyware", "keylogger", "ddos",
+)
 
 # free-for.dev sections worth sampling for "worth knowing" picks.
 CATALOG_SECTIONS = [

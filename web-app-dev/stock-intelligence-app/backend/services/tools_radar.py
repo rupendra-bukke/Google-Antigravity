@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -39,6 +40,7 @@ import pytz
 
 from config import settings
 from services import learning_profile
+from services import tools_radar_freetier as freetier
 from services import tools_radar_profile as profile
 from services.ai_decision import (
     _clean_news_text,
@@ -61,7 +63,8 @@ logger = logging.getLogger(__name__)
 
 IST = pytz.timezone("Asia/Kolkata")
 
-KEY_PREFIX = "tools_radar:v2:"
+KEY_PREFIX = "tools_radar:v3:"
+LEGACY_SHOWN_KEY = "tools_radar:v2:shown"   # carry the no-repeat history over from v2
 EDITION_TTL_SECONDS = 60 * 60 * 24 * 21
 LATEST_TTL_SECONDS = 60 * 60 * 24 * 60
 FINDS_TTL_SECONDS = 60 * 60 * 24 * 3
@@ -191,6 +194,45 @@ def _days_ago(iso_value: str, today: date) -> int | None:
     except ValueError:
         return None
     return (today - d).days
+
+
+# ── Fit score ─────────────────────────────────────────────────────────────────
+
+def _term_hits(text: str) -> list[str]:
+    low = f" {text.lower()} "
+    hits = []
+    for term in profile.STACK_TERMS:
+        if re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", low):
+            hits.append(term)
+    return hits
+
+
+def is_blocked(text: str) -> bool:
+    low = text.lower()
+    return any(b in low for b in profile.BLOCK_TERMS)
+
+
+def fit_score(text: str, *, stars: int = 0, points: int = 0, age_days: int | None = None) -> int:
+    """0-100: how well a candidate fits this stack (up to 60), plus how much attention
+    it got (up to 20) and how new it is (up to 20), both scaled down when the fit is
+    weak. Rule based, no AI."""
+    if is_blocked(text):
+        return 0
+    hits = _term_hits(text)
+    core = sum(profile.STACK_TERMS[t] for t in hits if t not in profile.GENERIC_TERMS)
+    generic = min(profile.GENERIC_CAP, sum(profile.STACK_TERMS[t] for t in hits if t in profile.GENERIC_TERMS))
+    stack = min(60, core + generic)
+    popularity = 0.0
+    if stars:
+        popularity = max(popularity, min(20.0, math.log10(stars + 1) * 5))
+    if points:
+        popularity = max(popularity, min(20.0, points / 8))
+    recency = 0
+    if age_days is not None:
+        recency = 20 if age_days <= 7 else 12 if age_days <= 14 else 6 if age_days <= 30 else 0
+    # Attention and freshness only count in full for tools that fit the stack.
+    relevance = min(1.0, stack / 20)
+    return int(round(min(100, stack + (popularity + recency) * relevance)))
 
 
 # ── Source 1: GitHub search ───────────────────────────────────────────────────
@@ -449,6 +491,65 @@ async def _tool_news(client: httpx.AsyncClient, now_utc: datetime, stats: dict) 
     return out
 
 
+async def _launch_news(client: httpx.AsyncClient, now_utc: datetime, stats: dict) -> list[dict]:
+    """Headlines about tools launched in the last week (Google News RSS)."""
+    feeds = [
+        (area, "https://news.google.com/rss/search?q=" + quote(q) + "&hl=en-US&gl=US&ceid=US:en")
+        for area, q in profile.LAUNCH_NEWS_QUERIES
+    ]
+    results = await asyncio.gather(
+        *(_fetch_single_news_feed(client, source_name=area, url=url) for area, url in feeds),
+        return_exceptions=True,
+    )
+    cutoff = now_utc - timedelta(days=8)
+    out: list[dict] = []
+    seen: set[str] = set()
+    for (area, _), result in zip(feeds, results):
+        if isinstance(result, Exception):
+            continue
+        for item in result[:12]:
+            title = _clean_news_text(item.get("title", ""))
+            key = _normalize_headline(title)
+            pub = _published_at(item.get("published_at") or "")
+            link = _url(item.get("link"))
+            if not title or not key or key in seen or not link or (pub and pub < cutoff):
+                continue
+            seen.add(key)
+            out.append({
+                "area": area,
+                "title": title[:200],
+                "source": _clean_news_text(item.get("source", "News"))[:60],
+                "url": link,
+                "date": pub.astimezone(IST).date().isoformat() if pub else "",
+            })
+    stats["launch_news"] = len(out)
+    return out
+
+
+async def _product_hunt(client: httpx.AsyncClient, now_utc: datetime, stats: dict) -> list[dict]:
+    """New products from Product Hunt's public feed (optional)."""
+    try:
+        items = await _fetch_single_news_feed(client, source_name="Product Hunt", url=profile.PRODUCT_HUNT_FEED)
+    except Exception:
+        items = []
+    cutoff = now_utc - timedelta(days=8)
+    out = []
+    for item in items[:60]:
+        title = _clean_news_text(item.get("title", ""))
+        link = _url(item.get("link"))
+        pub = _published_at(item.get("published_at") or "")
+        if not title or not link or (pub and pub < cutoff):
+            continue
+        out.append({
+            "title": title[:160],
+            "desc": _text(item.get("summary") or item.get("description") or "", 300),
+            "url": link,
+            "date": pub.astimezone(IST).date().isoformat() if pub else "",
+        })
+    stats["product_hunt"] = len(out)
+    return out
+
+
 # ── Collection ────────────────────────────────────────────────────────────────
 
 async def collect_sources(now: datetime | None = None) -> dict:
@@ -456,11 +557,13 @@ async def collect_sources(now: datetime | None = None) -> dict:
     today = now_utc.astimezone(IST).date()
     stats: dict = {}
     async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": _UA}) as client:
-        (show, free_news), ffd_changes, catalog, news = await asyncio.gather(
+        (show, free_news), ffd_changes, catalog, news, launches, ph = await asyncio.gather(
             _hn_launches(client, now_utc, stats),
             _ffd_changes(client, now_utc, stats),
             _ffd_catalog(client, stats),
             _tool_news(client, now_utc, stats),
+            _launch_news(client, now_utc, stats),
+            _product_hunt(client, now_utc, stats),
         )
         # GitHub search runs alone and spaced out (strict per-minute limit).
         repos = await _github_repos(client, today, stats)
@@ -473,6 +576,8 @@ async def collect_sources(now: datetime | None = None) -> dict:
         "ffd": ffd_changes,
         "catalog": catalog,
         "tool_news": news,
+        "launch_news": launches,
+        "product_hunt": ph,
         "stats": stats,
     }
 
@@ -488,9 +593,10 @@ def _build_finds(src: dict, today: date) -> dict:
             {k: r[k] for k in ("full_name", "url", "description", "stars", "language", "created_at", "area")}
             for r in new_repos[:10]
         ],
-        "launches": [
-            {k: s[k] for k in ("title", "url", "discussion_url", "points", "comments", "date")}
-            for s in src["hn_show"][:10]
+        "new_tools": [
+            {"name": c["name"][:120], "desc": c["desc"][:240], "url": c["url"], "source": c["source"],
+             "date": c.get("date", ""), "fit_score": c["fit_score"], "discussion_url": c.get("discussion_url", "")}
+            for c in _tool_pool(src, set(), today)[:12]
         ],
         "list_changes": (
             [{"change": "ADDED", **{k: e.get(k, "") for k in ("name", "url", "desc", "date")}} for e in src["ffd"]["added"][:8]]
@@ -519,8 +625,10 @@ FREE TOOLS MY OWN WEB APP RUNS ON (ids in front)
 {in_use_block}
 
 CANDIDATES. You may ONLY pick from these lines, by id. Do not invent tools, repos, links,
-star counts or prices. Lines marked NEW were launched or added to a free list in the last
-2 weeks. Lines marked CATALOG are established tools from the free-for.dev list.
+star counts or prices. Lines marked NEW were launched, released or added to a free list
+recently (Show HN, GitHub new repos, launch news, Product Hunt, free-for.dev). Lines marked
+CATALOG are established tools from the free-for.dev list. "fit" is a 0-100 score from my
+stack keywords, popularity and freshness: use it as a hint, not a rule.
 
 NEW TOOLS (T ids):
 {new_tools_block}
@@ -535,8 +643,14 @@ FREE-TIER EVIDENCE FOR MY TOOLS (N ids; news headlines, list edits and HN storie
 {evidence_block}
 
 RULES
-- top_picks: up to 5 from T ids, best fit for me first. Quality over count: only tools that clearly
-  fit what I want tools for, with a real free tier or open source. 2 good picks beat 5 weak ones.
+- top_picks ("New this week"): up to 5 from T ids, best fit for me first. Do not miss a genuinely
+  useful new free tool for automation (like n8n), data / BI (Power BI, Fabric, Databricks, Grafana,
+  KQL), AI (agents, MCP, LLM APIs) or small web apps. Quality over count: only tools that clearly
+  fit, with a real free tier or open source. 2 good picks beat 5 weak ones.
+- A news headline line is about one product: name that product, and only pick it if the headline
+  says it is free, has a free tier or is open source.
+- stack_fit: which part of my work it fits, in a few words (for example "Power BI reports",
+  "Databricks notebooks", "Grafana + KQL dashboards", "my web app's jobs", "automation").
 - name: the product's own short name (1 to 4 words), not the launch post title.
 - Never pick: tools whose main use is bypassing captchas, bot checks, paywalls or security;
   scraping personal data; trading or crypto bots; games; a blog post, study or demo with nothing
@@ -552,9 +666,12 @@ RULES
   young project, small community). One short sentence.
 - how_it_helps: specific to me (my stack, my web app, my learning plan). One or two sentences.
 - how_to_start: 2 or 3 short concrete steps.
-- your_tools: one row for EVERY id in "free tools my own web app runs on". status CHANGED only
-  when an N line shows the free tier or limits changed; WATCH when an N line hints at a coming
-  change; otherwise OK. Put the N ids you used in evidence. Never mark CHANGED without evidence.
+- your_tools: one row for EVERY id in "free tools my own web app runs on". N lines that start with
+  OFFICIAL come from the tool's own pricing or free-plan page and are the strongest evidence:
+  status CHANGED when such a line shows a free limit or rule got smaller, stricter or removed;
+  WATCH when it changed in a way that may matter. News, list edits and HN stories alone can only
+  give WATCH. Otherwise OK. In note, say in plain words what changed and what it means for my app.
+  Put the N ids you used in evidence.
 - Simple, direct English.
 
 Reply ONLY with one JSON object:
@@ -564,7 +681,7 @@ Reply ONLY with one JSON object:
     {{"id": "T1", "name": "tool name", "area": "BUILD | DATA | AUTOMATION | AI | LEARNING",
       "kind": "FREE_TIER | OPEN_SOURCE | FREE_TRIAL | PREVIEW | UNKNOWN", "fit": "HIGH | MEDIUM",
       "what_it_does": "1 sentence", "free_tier": "1 sentence", "catch": "1 sentence",
-      "how_it_helps": "1-2 sentences", "how_to_start": ["step", "step"]}}
+      "how_it_helps": "1-2 sentences", "stack_fit": "a few words", "how_to_start": ["step", "step"]}}
   ],
   "worth_knowing": [ same fields as top_picks, with C ids ],
   "repos": [
@@ -595,38 +712,58 @@ def _shown_recent(shown: dict, this_week: str) -> set[str]:
     return out
 
 
+def _tool_pool(src: dict, shown: set[str], today: date) -> list[dict]:
+    """Every new-tool candidate from every source, scored for fit, best first."""
+    pool: list[dict] = []
+    for s_ in src["hn_show"]:
+        pool.append({"key": f"hn:{s_['hn_id']}", "source": "Show HN", "name": re.sub(r"^Show HN:\s*", "", s_["title"]),
+                     "desc": s_["title"], "url": s_["url"], "discussion_url": s_["discussion_url"],
+                     "date": s_["date"], "points": s_["points"]})
+    for e in src["ffd"]["added"] + src["ffd"]["changed"]:
+        pool.append({"key": f"tool:{_norm_name(e['name'])}", "source": "free-for.dev list", "name": e["name"],
+                     "desc": e["desc"], "url": e["url"], "date": e.get("date", "")})
+    for r in src["repos"]:
+        if r["search_kind"] != "new":
+            continue
+        pool.append({"key": f"repo:{r['full_name'].lower()}", "source": "GitHub (new repo)", "name": r["full_name"].split("/")[-1],
+                     "desc": f"{r['description']} Topics: {', '.join(r.get('topics') or [])}", "url": r["url"],
+                     "repo_url": r["url"], "date": r["created_at"][:10], "stars": r["stars"]})
+    for n_ in src.get("launch_news", []):
+        pool.append({"key": f"news:{_normalize_headline(n_['title'])[:60]}", "source": f"News ({n_['source']})",
+                     "name": n_["title"], "desc": n_["title"], "url": n_["url"], "date": n_["date"]})
+    for p_ in src.get("product_hunt", []):
+        pool.append({"key": f"tool:{_norm_name(p_['title'].split(' - ')[0])}", "source": "Product Hunt",
+                     "name": p_["title"], "desc": f"{p_['title']} {p_['desc']}", "url": p_["url"], "date": p_["date"]})
+    seen: set[str] = set()
+    out = []
+    for c in pool:
+        if c["key"] in shown or c["key"] in seen:
+            continue
+        seen.add(c["key"])
+        age = _days_ago(c["date"], today) if c.get("date") else None
+        c["fit_score"] = fit_score(f"{c['name']} {c['desc']}", stars=c.get("stars", 0), points=c.get("points", 0), age_days=age)
+        if c["fit_score"] >= 20:
+            out.append(c)
+    out.sort(key=lambda c: c["fit_score"], reverse=True)
+    return out
+
+
 def _candidates(src: dict, shown: set[str], today: date) -> dict:
     """Numbered candidate lists for the prompt. Keys like T3 map back to source data."""
-    tools: dict[str, dict] = {}
-    n = 0
-    for s in src["hn_show"]:
-        key = f"hn:{s['hn_id']}"
-        if key in shown:
-            continue
-        n += 1
-        tools[f"T{n}"] = {"key": key, "source": "Show HN", "name": re.sub(r"^Show HN:\s*", "", s["title"]),
-                          "desc": s["title"], "url": s["url"], "discussion_url": s["discussion_url"],
-                          "date": s["date"], "points": s["points"]}
-        if n >= 30:
-            break
-    for e in src["ffd"]["added"] + src["ffd"]["changed"]:
-        key = f"tool:{_norm_name(e['name'])}"
-        if key in shown:
-            continue
-        n += 1
-        tools[f"T{n}"] = {"key": key, "source": "free-for.dev", "name": e["name"], "desc": e["desc"],
-                          "url": e["url"], "date": e.get("date", "")}
-        if n >= 45:
-            break
+    tools: dict[str, dict] = {f"T{i}": c for i, c in enumerate(_tool_pool(src, shown, today)[:40], 1)}
 
     catalog: dict[str, dict] = {}
     pool = [e for e in src["catalog"] if f"tool:{_norm_name(e['name'])}" not in shown]
-    # Stable weekly sample so a re-run in the same week sees the same list.
+    # Best fit first; a stable weekly shuffle breaks ties so a re-run in the same week sees the same list.
     rng = random.Random(week_id(today))
     rng.shuffle(pool)
-    for i, e in enumerate(pool[:70], 1):
-        catalog[f"C{i}"] = {"key": f"tool:{_norm_name(e['name'])}", "source": "free-for.dev",
-                            "name": e["name"], "desc": e["desc"], "url": e["url"], "section": e["section"]}
+    for e in pool:
+        e["fit_score"] = fit_score(f"{e['name']} {e['desc']} {e['section']}")
+    pool.sort(key=lambda e: e["fit_score"], reverse=True)
+    for i, e in enumerate([e for e in pool if e["fit_score"] > 0][:60], 1):
+        catalog[f"C{i}"] = {"key": f"tool:{_norm_name(e['name'])}", "source": "free-for.dev list",
+                            "name": e["name"], "desc": e["desc"], "url": e["url"], "section": e["section"],
+                            "fit_score": e["fit_score"]}
 
     repos: dict[str, dict] = {}
     # Round-robin across the searches so every area gets a few candidates.
@@ -650,6 +787,16 @@ def _candidates(src: dict, shown: set[str], today: date) -> dict:
 
     evidence: dict[str, dict] = {}
     j = 0
+    for c in src.get("official_changes", []):
+        j += 1
+        parts = []
+        if c.get("added"):
+            parts.append("now says: " + " | ".join(c["added"][:5]))
+        if c.get("removed"):
+            parts.append("no longer says: " + " | ".join(c["removed"][:5]))
+        evidence[f"N{j}"] = {"kind": "official", "tool_id": c["tool_id"],
+                             "title": f"OFFICIAL {c['label']} page changed: " + "; ".join(parts),
+                             "url": c["url"], "date": c["date"], "added": c.get("added", []), "removed": c.get("removed", [])}
     for item in src["tool_news"]:
         j += 1
         evidence[f"N{j}"] = {"kind": "news", "tool_id": item["tool_id"], "title": item["title"],
@@ -677,11 +824,12 @@ def _candidates(src: dict, shown: set[str], today: date) -> dict:
 def _build_prompt(cands: dict, ist_now: datetime) -> str:
     def tool_line(cid: str, t: dict) -> str:
         extra = f" | {t['points']} HN points" if t.get("points") else ""
-        return f"{cid} NEW | {t['source']} | {t.get('date', '')} | {t['name']} | {t['desc'][:260]}{extra}"
+        extra += f" | {t['stars']} stars" if t.get("stars") else ""
+        return f"{cid} NEW | fit {t['fit_score']} | {t['source']} | {t.get('date', '')} | {t['name']} | {t['desc'][:260]}{extra}"
 
     new_tools = "\n".join(tool_line(k, v) for k, v in cands["tools"].items()) or "- none this week"
     catalog = "\n".join(
-        f"{k} CATALOG | {v['section']} | {v['name']} | {v['desc'][:240]}" for k, v in cands["catalog"].items()
+        f"{k} CATALOG | fit {v['fit_score']} | {v['section']} | {v['name']} | {v['desc'][:240]}" for k, v in cands["catalog"].items()
     ) or "- none"
     repos = "\n".join(
         f"{k} | {'CURATED LIST | ' if v.get('search_kind') == 'list' else ''}{v['full_name']} | {v['stars']} stars | {v.get('language') or '-'} | created {v['created_at'][:10]} "
@@ -715,6 +863,9 @@ def _tool_card(item: dict, src: dict, today: date, is_new: bool) -> dict:
         "catch": _text(item.get("catch"), 240),
         "how_it_helps": _text(item.get("how_it_helps"), 400),
         "how_to_start": _text_list(item.get("how_to_start"), 3, 160),
+        "stack_fit": _text(item.get("stack_fit"), 200),
+        "fit_score": int(src.get("fit_score") or 0),
+        "repo_url": src.get("repo_url", ""),
         "url": src["url"],
         "discussion_url": src.get("discussion_url", ""),
         "source": src["source"],
@@ -744,6 +895,7 @@ def sanitize_edition(parsed: dict, cands: dict, today: date) -> dict:
         return out
 
     top = picks("top_picks", cands["tools"], 5, True)
+    top.sort(key=lambda c: c["fit_score"], reverse=True)
     worth = picks("worth_knowing", cands["catalog"], 3, False)
 
     repos = []
@@ -786,15 +938,27 @@ def sanitize_edition(parsed: dict, cands: dict, today: date) -> dict:
         for eid in _text_list(item.get("evidence"), 4, 8):
             ev = cands["evidence"].get(eid.upper())
             if ev and ev["tool_id"] == t["id"]:
-                evidence.append({k: ev[k] for k in ("title", "url", "date", "kind")})
+                evidence.append({k: ev.get(k) for k in ("title", "url", "date", "kind", "added", "removed") if ev.get(k) is not None})
+        # An official page change always counts, even if the model skipped it.
+        official = [ev for ev in cands["evidence"].values() if ev["tool_id"] == t["id"] and ev["kind"] == "official"]
+        for ev in official:
+            if not any(e.get("url") == ev["url"] and e.get("kind") == "official" for e in evidence):
+                evidence.insert(0, {k: ev.get(k) for k in ("title", "url", "date", "kind", "added", "removed")})
         status = _pick(item.get("status"), TOOL_STATUSES, "OK")
         note = _text(item.get("note"), 300)
         if status != "OK" and not evidence:
             status, note = "OK", ""
+        confirmed = bool(official)
+        if confirmed and status == "OK":
+            status = "WATCH"
+            note = note or "The official free-plan page changed. Read the lines below."
+        if status == "CHANGED" and not confirmed:
+            status = "WATCH"   # headlines alone never count as a confirmed change
         your_tools.append({
             "id": t["id"],
             "status": status,
-            "note": note or "No free-tier changes found in the last 2 weeks.",
+            "confirmed": confirmed,
+            "note": note or "No change on the official pages, and no free-tier news.",
             "evidence": evidence,
         })
 
@@ -859,14 +1023,26 @@ async def run_tools_radar(now: datetime | None = None, force: bool = False, trig
     result: dict = {"week": this_week, "trigger": trigger}
     try:
         src = await collect_sources(now)
+        try:
+            official = await freetier.check_official_pages(now)
+            src["stats"]["official_pages"] = official["stats"]
+        except Exception as exc:  # never lose the rest of the run over this check
+            logger.warning("Tools radar official page check failed: %s", _text(redact_secrets(exc), 200))
+            src["stats"]["official_pages"] = {"error": _text(exc, 120)}
+        src["official_changes"] = freetier.recent_changes(days=10, now=now)
         finds = await _save_finds(src, ist_now)
-        result["finds"] = {"repos": len(finds["repos"]), "launches": len(finds["launches"]), "list_changes": len(finds["list_changes"])}
+        result["finds"] = {"repos": len(finds["repos"]), "new_tools": len(finds["new_tools"]), "list_changes": len(finds["list_changes"])}
         result["stats"] = src["stats"]
         if not edition_due:
             result["status"] = "finds_saved"
             return result
 
-        shown = _load("shown") or {}
+        shown = _load("shown")
+        if shown is None:
+            try:
+                shown = json.loads(cache_get(LEGACY_SHOWN_KEY) or "{}")
+            except json.JSONDecodeError:
+                shown = {}
         cands = _candidates(src, _shown_recent(shown, this_week), ist_now.date())
         if len(cands["tools"]) + len(cands["catalog"]) < 3 or len(cands["repos"]) < 2:
             raise RuntimeError(f"Too few candidates (tools {len(cands['tools'])}, repos {len(cands['repos'])})")
@@ -984,6 +1160,8 @@ def get_tools_radar_snapshot(now: datetime | None = None) -> dict:
         "is_current_week": isinstance(edition, dict) and edition.get("week") == this_week,
         "finds": _load("finds:latest"),
         "in_use": [{k: t[k] for k in ("id", "name", "use", "free_rule", "pricing_url", "docs_url")} for t in profile.IN_USE_TOOLS],
+        "official_check": freetier.load_summary(),
+        "official_changes": freetier.recent_changes(days=60, now=now),
         "areas": profile.AREAS,
         "generating": bool(_upstash_base()) and _ttl("lock") > 0,
         "refresh_available_in_seconds": _ttl("manual_cooldown"),
