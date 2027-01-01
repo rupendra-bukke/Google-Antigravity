@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import html as html_lib
 import json
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -23,6 +24,8 @@ import httpx
 
 from services import tools_radar_profile as profile
 from services.ai_decision import cache_get, cache_set
+
+logger = logging.getLogger(__name__)
 
 KEY_PREFIX = "tools_radar:freetier:v1:"
 PAGE_TTL_SECONDS = 60 * 60 * 24 * 400       # keep the baseline for a year
@@ -160,6 +163,11 @@ async def check_official_pages(now: datetime | None = None) -> dict:
         changes = [c for c in new_changes + changes if c.get("date", "") >= cutoff][:40]
         _save("changes", changes, CHANGES_TTL_SECONDS)
     summary = {"checked_at": stamp, "tools": list(tools.values()), "stats": stats}
+    logger.warning(
+        "[TOOLS-RADAR] official pages %s | %s",
+        stats,
+        "; ".join(f"{t['id']}: " + ", ".join(f"{p['label']}={p['status']}" for p in t["pages"]) for t in tools.values()),
+    )
     _save("summary", summary, SUMMARY_TTL_SECONDS)
     return {"summary": summary, "new_changes": new_changes, "stats": stats}
 
