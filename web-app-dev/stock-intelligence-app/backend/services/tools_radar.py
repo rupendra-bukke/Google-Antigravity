@@ -1185,6 +1185,9 @@ def _log_edition(edition: dict) -> None:
         "picks": [{k: p.get(k) for k in ("name", "free_tier", "catch", "how_it_helps")} for p in edition.get("top_picks", []) + edition.get("worth_knowing", [])],
         "repos": [{k: r.get(k) for k in ("full_name", "why_useful")} for r in edition.get("repos", [])],
         "tools": [{"id": t["id"], "status": t["status"], "note": t["note"], "evidence": [e["title"][:90] for e in t["evidence"]]} for t in edition.get("your_tools", []) if t["status"] != "OK"],
+        "tool_updates": [{"tool": g["tool"], "items": [i["title"][:80] for i in g["items"]]} for g in edition.get("tool_updates", [])],
+        "learning": [l["title"][:80] for l in edition.get("learning_offers", [])],
+        "ai_apis": (edition.get("ai_apis") or {}).get("summary", "")[:200],
     }
     logger.warning("[TOOLS-RADAR] detail %s", json.dumps(detail)[:6000])
     logger.warning(
