@@ -76,7 +76,7 @@ BUSY_COOLDOWN_SECONDS = 60 * 20                 # after Gemini was only busy (50
 BUSY_RETRY_WAIT_SECONDS = 45
 MANUAL_COOLDOWN_SECONDS = 60 * 60 * 6
 EDITION_AFTER_HOUR_IST = 8           # weekly edition from Monday 08:00 IST (the daily cron runs Pulse first, then this)
-EDITION_SCHEMA = 2                   # bump when the edition gains sections; an older one is rebuilt once
+EDITION_SCHEMA = 3                   # bump when the edition gains sections; an older one is rebuilt once
 NO_REPEAT_WEEKS = 8                  # an item shown in an edition is not picked again for 8 weeks
 
 GITHUB_API = "https://api.github.com"
@@ -602,8 +602,17 @@ async def _release_notes(client: httpx.AsyncClient, now_utc: datetime, stats: di
                 day = _text(r.get("published_at"), 10)
                 if day and day < cutoff:
                     continue
+                # Skip moving tags like "stable" or "latest"; keep real versions.
+                title = _text(r.get("name"), 120)
+                tag = _text(r.get("tag_name"), 60)
+                if not re.search(r"\d+\.\d+", f"{title} {tag}"):
+                    continue
+                if not re.search(r"\d+\.\d+", title):
+                    title = f"{src['name']} {tag}"
+                elif src["name"].lower() not in title.lower():
+                    title = f"{src['name']} {title}"
                 body = _text(re.sub(r"[#*`>\[\]()_-]+", " ", r.get("body") or ""), 700)
-                out.append({"tool_id": src["id"], "tool_name": src["name"], "title": _text(r.get("name") or r.get("tag_name"), 120),
+                out.append({"tool_id": src["id"], "tool_name": src["name"], "title": title,
                             "url": _url(r.get("html_url")), "date": day, "detail": body, "source": "GitHub release"})
                 kept += 1
                 if kept >= 4:
@@ -783,10 +792,13 @@ RULES
 - tool_updates: for each of powerbi, databricks, grafana, n8n that has U lines, up to 3 items that
   matter for my work, most useful first. Skip minor bug-fix releases. Say what changed and why it
   matters to me in plain words. Use only what the U line says.
-- learning_offers: up to 4 from L ids that are really free (course, voucher, challenge, free edition)
-  and fit my stack. Give the deadline only if the line states it. Skip paid bootcamps.
+- learning_offers: up to 4 from L ids that are clearly a FREE way to learn: a free course, a free
+  exam voucher, a skills challenge, a free edition or free training. 0 is fine: skip product news,
+  blog posts and anything paid. title is the offer's own name. Give the deadline only if the line
+  states it.
 - ai_apis: 1-2 sentences on the state of free LLM API tiers this week, plus up to 3 A items that
-  matter for an app that runs on the Gemini free tier. Lines starting OFFICIAL are confirmed; news is not.
+  matter for an app that runs on the Gemini free tier. Lines starting OFFICIAL are confirmed; for
+  news lines write "reports say", never state them as fact.
 - Simple, direct English.
 
 Reply ONLY with one JSON object:
