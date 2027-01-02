@@ -63,3 +63,12 @@ export function IconPulse({ className = "w-5 h-5" }: IconProps) {
         </svg>
     );
 }
+
+export function IconInfo({ className = "w-5 h-5" }: IconProps) {
+    return (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9 9 0 100-18 9 9 0 000 18z" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 11v5M12 8h.01" />
+        </svg>
+    );
+}
