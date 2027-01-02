@@ -26,8 +26,14 @@ from routers.checkpoints import (
 from routers.learning_report import router as learning_report_router
 from routers.finance import router as finance_router
 from routers.tools_radar import router as tools_radar_router
+from routers.stack_review import router as stack_review_router
 from services.learning_report import generate_learning_report, start_week_report_on_startup
 from services.tools_radar import run_tools_radar, start_from_cron as start_tools_radar_from_cron, start_on_startup as start_tools_radar_on_startup
+from services.stack_review import (
+    generate_stack_review,
+    start_from_cron as start_stack_review_from_cron,
+    start_on_startup as start_stack_review_on_startup,
+)
 from services.market_data import is_nse_trading_day
 from services.keepalive import ping_supabase_auth, ping_upstash_redis
 from services.alerts import alerts_allowed_here, alerts_configured, last_daily_check, run_daily_check, send_alert
@@ -185,6 +191,22 @@ scheduler.add_job(
 )
 
 
+async def _run_scheduled_stack_review():
+    """About this app: monthly stack review. Runs daily; only works when this month's review is missing."""
+    summary = await generate_stack_review(trigger="scheduler")
+    print(f"[STACK-REVIEW] scheduler | status={summary.get('status')} month={summary.get('month')} reason={summary.get('reason', '')}")
+
+
+scheduler.add_job(
+    _run_scheduled_stack_review,
+    CronTrigger(timezone=SCHEDULER_TZ, hour=8, minute=25),
+    id="stack_review_daily",
+    replace_existing=True,
+    misfire_grace_time=3600,
+    coalesce=True,
+)
+
+
 async def _trigger_eod_analysis():
     """Run saved end-of-day next-day outlook at market close for dashboard symbols."""
     today_ist = datetime.now(IST).date()
@@ -288,6 +310,14 @@ async def _run_startup_tools_radar_backfill():
         print(f"[TOOLS-RADAR-BOOTSTRAP] failed: {exc}")
 
 
+async def _run_startup_stack_review_backfill():
+    try:
+        summary = start_stack_review_on_startup()
+        print(f"[STACK-REVIEW-BOOTSTRAP] {summary}")
+    except Exception as exc:
+        print(f"[STACK-REVIEW-BOOTSTRAP] failed: {exc}")
+
+
 async def _run_startup_ai_snapshot_backfill():
     try:
         summary = await ensure_missed_intraday_ai_snapshots()
@@ -313,6 +343,7 @@ async def lifespan(app: FastAPI):
     await _run_startup_eod_backfill()
     await _run_startup_career_pulse_backfill()
     await _run_startup_tools_radar_backfill()
+    await _run_startup_stack_review_backfill()
     await _run_startup_ai_snapshot_backfill()
     yield
     scheduler.shutdown()
@@ -339,6 +370,7 @@ app.include_router(checkpoints_router)
 app.include_router(learning_report_router)
 app.include_router(finance_router)
 app.include_router(tools_radar_router)
+app.include_router(stack_review_router)
 
 
 def _require_cron_secret(x_checkpoint_cron_secret: str | None) -> None:
@@ -440,6 +472,19 @@ async def tools_radar_cron_generate(
     background (latest finds; weekly edition when missing) and returns at once."""
     _require_cron_secret(x_checkpoint_cron_secret)
     return start_tools_radar_from_cron(force=force)
+
+
+@app.post("/api/v1/stack-review/cron-generate", tags=["stack-review"])
+async def stack_review_cron_generate(
+    x_checkpoint_cron_secret: str | None = Header(default=None, alias="X-Checkpoint-Cron-Secret"),
+    force: bool = Query(default=False),
+):
+    """Secure endpoint for GitHub Actions. Starts the monthly stack review in the
+    background (skips when this month's review exists) and returns at once."""
+    _require_cron_secret(x_checkpoint_cron_secret)
+    if force:
+        return start_stack_review_from_cron(force=True)
+    return start_stack_review_on_startup()
 
 
 @app.get("/api/v1/ai-snapshot/cron-generate", tags=["ai-snapshot"])
