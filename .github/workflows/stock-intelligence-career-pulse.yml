@@ -22,7 +22,8 @@ on:
     # 02:30 UTC = 08:00 IST daily. The backend only calls Gemini when this
     # week's Data & AI Pulse learning report is missing (normally Mondays).
     # The same run then starts the Tools Radar daily scan (no AI on most days;
-    # one Gemini call for the weekly edition, normally Mondays after 09:00 IST).
+    # one Gemini call for the weekly edition, normally Mondays after 09:00 IST),
+    # and the monthly stack review for the About page (one Gemini call a month).
     - cron: "30 2 * * *"
 
 permissions:
@@ -130,6 +131,16 @@ jobs:
                   --max-time 60 || true)
                 echo "[${label}] tools radar -> HTTP ${radar_code}"
                 cat /tmp/tools-radar-response.json || true
+                echo ""
+                # About this app: monthly stack review. Returns at once; only runs
+                # when this month's review is missing (normally on the 1st).
+                review_code=$(curl -sS -o /tmp/stack-review-response.json -w "%{http_code}" \
+                  -X POST "${base_url}/api/v1/stack-review/cron-generate" \
+                  -H "X-Checkpoint-Cron-Secret: ${secret}" \
+                  -H "Accept: application/json" \
+                  --max-time 60 || true)
+                echo "[${label}] stack review -> HTTP ${review_code}"
+                cat /tmp/stack-review-response.json || true
                 echo ""
                 return 0
               fi

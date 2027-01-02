@@ -25,13 +25,36 @@ function FullScreenState({ message }: { message: string }) {
     );
 }
 
+// Pages anyone can open without signing in (the About page doubles as a portfolio page).
+const PUBLIC_PATHS = ["/about"];
+
+function PublicShell({ children }: { children: React.ReactNode }) {
+    const router = useRouter();
+    return (
+        <>
+            <BrandWatermark opacity={0.05} />
+            <header className="sticky top-0 z-30 border-b border-terminal-border bg-terminal-panel/95 backdrop-blur">
+                <div className="mx-auto flex max-w-[1280px] items-center justify-between px-3 py-2.5 md:px-6">
+                    <div className="flex items-center gap-2">
+                        <img src="/brand/tc-logo-160.png" alt="Trade-Craft logo" width={40} height={28} className="h-7 w-10 object-contain" />
+                        <span className="text-sm font-semibold tracking-wide text-terminal-text">Trade-Craft</span>
+                    </div>
+                    <button type="button" onClick={() => router.push("/login")} className="btn-ghost">Sign in</button>
+                </div>
+            </header>
+            <main className="min-h-screen">{children}</main>
+        </>
+    );
+}
+
 export default function AppShell({ children }: { children: React.ReactNode }) {
     const pathname = usePathname();
     const router = useRouter();
     const { session, loading, configError } = useAuth();
 
     const isLoginPage = pathname === "/login";
-    const needsLogin = !loading && !session && !isLoginPage;
+    const isPublicPage = PUBLIC_PATHS.includes(pathname);
+    const needsLogin = !loading && !session && !isLoginPage && !isPublicPage;
     const shouldGoHome = !loading && !!session && isLoginPage;
 
     useEffect(() => {
@@ -42,6 +65,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     if (loading) return <FullScreenState message="Checking session..." />;
     if (configError) return <FullScreenState message={configError} />;
     if (needsLogin || shouldGoHome) return <FullScreenState message="Redirecting..." />;
+    if (isPublicPage && !session) return <PublicShell>{children}</PublicShell>;
     if (isLoginPage)
         return (
             <main className="min-h-screen">

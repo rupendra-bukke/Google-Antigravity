@@ -105,6 +105,9 @@ GITHUB_QUERIES: list[dict] = [
     {"q": "topic:ai-agents created:>{d45} stars:>80", "area": "AI", "kind": "new"},
     {"q": "topic:llm created:>{d45} stars:>150", "area": "AI", "kind": "new"},
     {"q": "topic:self-hosted created:>{d45} stars:>60", "area": "BUILD", "kind": "new"},
+    {"q": "topic:workflow-automation created:>{d45} stars:>40", "area": "AUTOMATION", "kind": "new"},
+    {"q": "topic:data-engineering created:>{d45} stars:>40", "area": "DATA", "kind": "new"},
+    {"q": "topic:business-intelligence created:>{d60} stars:>25", "area": "DATA", "kind": "new"},
     {"q": "topic:n8n pushed:>{d60} stars:>40", "area": "AUTOMATION", "kind": "learn"},
     {"q": "topic:databricks pushed:>{d60} stars:>30", "area": "DATA", "kind": "learn"},
     {"q": "topic:pyspark pushed:>{d60} stars:>60", "area": "DATA", "kind": "learn"},
@@ -122,6 +125,49 @@ GITHUB_QUERIES: list[dict] = [
     {"q": "awesome in:name n8n stars:>100", "area": "AUTOMATION", "kind": "list"},
     {"q": "awesome in:name topic:mcp stars:>500", "area": "AI", "kind": "list"},
 ]
+
+# News searches for tools launched in the last week (Google News RSS, no key).
+# They catch launches that never reach Hacker News or GitHub search.
+LAUNCH_NEWS_QUERIES: list[tuple[str, str]] = [
+    ("AUTOMATION", '("workflow automation" OR "open-source automation" OR "n8n alternative" OR "Zapier alternative") (launch OR launches OR released OR "free tier" OR "open source") when:7d'),
+    ("AI", '("AI agent" OR "AI assistant" OR MCP OR "LLM") (launches OR released OR "open source" OR "free tier") developer tool when:7d'),
+    ("DATA", '("data engineering" OR "data pipeline" OR "analytics" OR "BI tool" OR dashboard) (launches OR released) ("free tier" OR "open source" OR free) when:7d'),
+    ("DATA", '(Databricks OR "Microsoft Fabric" OR "Power BI" OR Grafana OR "Azure Data Explorer") (free OR "free edition" OR "free tier" OR preview OR "generally available") when:7d'),
+]
+
+# Product Hunt's public feed: new products every day. Optional; skipped if it fails.
+PRODUCT_HUNT_FEED = "https://www.producthunt.com/feed"
+
+# How well a candidate fits this stack. Matched in name, description and topics
+# (whole words, case ignored). The fit score on each card starts from these.
+STACK_TERMS: dict[str, int] = {
+    "power bi": 12, "dax": 9, "power query": 8, "microsoft fabric": 10, "fabric": 5,
+    "databricks": 12, "pyspark": 10, "spark": 7, "delta lake": 8, "unity catalog": 8,
+    "kql": 10, "kusto": 10, "azure data explorer": 10, "grafana": 9, "azure": 4,
+    "n8n": 10, "automation": 8, "workflow": 6, "scheduler": 5, "cron": 4, "zapier": 5,
+    "sql": 6, "python": 5, "notebook": 5, "etl": 7, "elt": 7, "pipeline": 5, "dbt": 6,
+    "dashboard": 6, "analytics": 5, "bi": 5, "semantic layer": 6, "data": 3, "lakehouse": 7,
+    "agent": 5, "agents": 5, "mcp": 6, "llm": 4, "rag": 5, "vector": 4, "copilot": 4,
+    "fastapi": 4, "next.js": 4, "redis": 4, "postgres": 4, "supabase": 4, "self-hosted": 3,
+    "open source": 3, "open-source": 3, "free tier": 4, "free plan": 4, "free": 2,
+}
+
+# Broad words that many unrelated projects use. Together they add at most
+# GENERIC_CAP points, so a repo tagged "ai, agent, llm, mcp" can't outrank a
+# real Power BI or Databricks tool.
+GENERIC_TERMS = {
+    "agent", "agents", "mcp", "llm", "rag", "vector", "copilot", "data", "free", "free tier",
+    "free plan", "open source", "open-source", "self-hosted", "python", "fastapi", "next.js",
+    "redis", "postgres", "supabase", "analytics", "dashboard", "pipeline", "notebook", "azure",
+}
+GENERIC_CAP = 14
+
+# Never pick these, whatever the score.
+BLOCK_TERMS = (
+    "captcha", "bypass", "undetect", "anti-detect", "stealth scrap", "crypto", "token sale",
+    "trading bot", "casino", "betting", "nsfw", "uncensored", "jailbreak", "game", "porn",
+    "data broker", "spyware", "keylogger", "ddos",
+)
 
 # free-for.dev sections worth sampling for "worth knowing" picks.
 CATALOG_SECTIONS = [
@@ -162,3 +208,52 @@ def in_use_block() -> str:
 
 def interests_block() -> str:
     return "\n".join(f"- {i}" for i in INTERESTS)
+
+
+# ── What's new in your tools ─────────────────────────────────────────────────
+# Release notes for the tools used at work. GitHub releases where the project
+# publishes them; news searches for the monthly posts otherwise.
+RELEASE_SOURCES: list[dict] = [
+    {"id": "powerbi", "name": "Power BI", "kind": "news",
+     "query": '"Power BI" ("feature summary" OR "what\'s new" OR update OR release) when:35d',
+     "home_url": "https://learn.microsoft.com/en-us/power-bi/fundamentals/desktop-latest-update"},
+    {"id": "databricks", "name": "Databricks", "kind": "news",
+     "query": 'Databricks ("release notes" OR announces OR "now available" OR "generally available" OR "public preview") when:35d',
+     "home_url": "https://docs.databricks.com/aws/en/release-notes/product/"},
+    {"id": "grafana", "name": "Grafana", "kind": "github", "repo": "grafana/grafana",
+     "home_url": "https://grafana.com/docs/grafana/latest/whatsnew/"},
+    {"id": "n8n", "name": "n8n", "kind": "github", "repo": "n8n-io/n8n",
+     "home_url": "https://docs.n8n.io/release-notes/"},
+]
+
+# ── Free learning offers ─────────────────────────────────────────────────────
+LEARNING_NEWS_QUERIES: list[str] = [
+    '("Microsoft Learn" OR "Cloud Skills Challenge" OR "free exam voucher" OR "free certification voucher") (Fabric OR "Power BI" OR Azure OR "data engineer" OR AI) when:30d',
+    'Databricks ("free training" OR "free certification" OR "Free Edition" OR "learning festival" OR "free voucher") when:30d',
+    '("free course" OR "free training" OR "free bootcamp" OR "free workshop") ("data engineering" OR PySpark OR KQL OR Grafana OR n8n OR "AI agents" OR SQL) when:30d',
+]
+
+# ── Free AI APIs ─────────────────────────────────────────────────────────────
+# Official pages of LLM APIs with a free tier. Checked daily like the tools the
+# app runs on; a page that can't be read shows "Couldn't read".
+AI_API_PAGES: list[dict] = [
+    {"id": "gemini-api", "name": "Google Gemini API", "label": "Rate limits", "url": "https://ai.google.dev/gemini-api/docs/rate-limits"},
+    {"id": "groq", "name": "Groq", "label": "Rate limits", "url": "https://console.groq.com/docs/rate-limits"},
+    {"id": "mistral", "name": "Mistral AI", "label": "Pricing", "url": "https://mistral.ai/pricing"},
+    {"id": "cloudflare-ai", "name": "Cloudflare Workers AI", "label": "Pricing", "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/"},
+    {"id": "github-models", "name": "GitHub Models", "label": "Rate limits", "url": "https://docs.github.com/en/github-models/use-github-models/prototyping-with-ai-models"},
+    {"id": "huggingface", "name": "Hugging Face Inference", "label": "Pricing", "url": "https://huggingface.co/docs/inference-providers/pricing"},
+    {"id": "openrouter", "name": "OpenRouter (free models)", "label": "FAQ", "url": "https://openrouter.ai/docs/faq"},
+]
+AI_API_NEWS_QUERY = '("free tier" OR "free API" OR "rate limit" OR "free quota") (LLM OR "AI model" OR Gemini OR Groq OR Mistral OR OpenRouter) API when:14d'
+
+# ── Your own watch list ──────────────────────────────────────────────────────
+# Quick-add suggestions on the page. The user can also add any https page.
+WATCH_PRESETS: list[dict] = [
+    {"name": "Databricks Free Edition", "url": "https://docs.databricks.com/aws/en/getting-started/free-edition"},
+    {"name": "Grafana Cloud free tier", "url": "https://grafana.com/pricing/"},
+    {"name": "Microsoft Fabric trial", "url": "https://learn.microsoft.com/en-us/fabric/fundamentals/fabric-trial"},
+    {"name": "n8n", "url": "https://n8n.io/pricing/"},
+    {"name": "Power BI", "url": "https://www.microsoft.com/en-us/power-platform/products/power-bi/pricing"},
+]
+WATCH_MAX_PER_USER = 10

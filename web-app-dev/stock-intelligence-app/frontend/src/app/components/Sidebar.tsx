@@ -12,6 +12,7 @@ import {
     IconDashboard,
     IconFinance,
     IconHistory,
+    IconInfo,
     IconPulse,
     IconRadar,
     IconSettings,
@@ -33,6 +34,7 @@ const navItems = [
     // Finance shows only for accounts the backend allows (FINANCE_ALLOWED_EMAILS).
     { label: "Finance", id: "finance" as const, path: "/finance", Icon: IconFinance, ownerOnly: true },
     { label: "Settings", id: "settings" as const, path: "/settings", Icon: IconSettings },
+    { label: "About this app", id: "about" as const, path: "/about", Icon: IconInfo },
 ];
 
 export default function Sidebar() {
@@ -57,6 +59,8 @@ export default function Sidebar() {
                   ? "tools"
                 : pathname === "/pulse"
                   ? "pulse"
+                : pathname === "/about"
+                  ? "about"
                 : pathname.startsWith("/finance")
                   ? "finance"
                   : "dashboard";
