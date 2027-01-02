@@ -42,6 +42,7 @@ from config import settings
 from services import learning_profile
 from services import tools_radar_freetier as freetier
 from services import tools_radar_profile as profile
+from services import tools_radar_user as user_state
 from services.ai_decision import (
     _clean_news_text,
     _fetch_single_news_feed,
@@ -75,6 +76,7 @@ BUSY_COOLDOWN_SECONDS = 60 * 20                 # after Gemini was only busy (50
 BUSY_RETRY_WAIT_SECONDS = 45
 MANUAL_COOLDOWN_SECONDS = 60 * 60 * 6
 EDITION_AFTER_HOUR_IST = 8           # weekly edition from Monday 08:00 IST (the daily cron runs Pulse first, then this)
+EDITION_SCHEMA = 2                   # bump when the edition gains sections; an older one is rebuilt once
 NO_REPEAT_WEEKS = 8                  # an item shown in an edition is not picked again for 8 weeks
 
 GITHUB_API = "https://api.github.com"
@@ -140,6 +142,11 @@ def _load(name: str):
         return json.loads(raw)
     except json.JSONDecodeError:
         return None
+
+
+def _edition_current(week: str) -> bool:
+    edition = _load(f"edition:{week}")
+    return isinstance(edition, dict) and int(edition.get("schema") or 1) >= EDITION_SCHEMA
 
 
 def _save(name: str, value, ttl: int) -> None:
@@ -550,6 +557,89 @@ async def _product_hunt(client: httpx.AsyncClient, now_utc: datetime, stats: dic
     return out
 
 
+async def _news_items(client: httpx.AsyncClient, query: str, source_name: str, now_utc: datetime, days: int, limit: int) -> list[dict]:
+    url = "https://news.google.com/rss/search?q=" + quote(query) + "&hl=en-US&gl=US&ceid=US:en"
+    try:
+        items = await _fetch_single_news_feed(client, source_name=source_name, url=url)
+    except Exception:
+        return []
+    cutoff = now_utc - timedelta(days=days)
+    out = []
+    for item in items[: limit * 2]:
+        title = _clean_news_text(item.get("title", ""))
+        link = _url(item.get("link"))
+        pub = _published_at(item.get("published_at") or "")
+        if not title or not link or (pub and pub < cutoff):
+            continue
+        out.append({
+            "title": title[:200],
+            "source": _clean_news_text(item.get("source", "News"))[:60],
+            "url": link,
+            "date": pub.astimezone(IST).date().isoformat() if pub else "",
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def _release_notes(client: httpx.AsyncClient, now_utc: datetime, stats: dict) -> list[dict]:
+    """Recent releases and monthly update posts for the tools used at work."""
+    out: list[dict] = []
+    cutoff = (now_utc - timedelta(days=35)).date().isoformat()
+    for src in profile.RELEASE_SOURCES:
+        if src["kind"] == "github":
+            try:
+                resp = await client.get(f"{GITHUB_API}/repos/{src['repo']}/releases", params={"per_page": 8}, headers=_github_headers())
+                releases = resp.json() if resp.status_code == 200 else []
+            except Exception:
+                releases = []
+            if not isinstance(releases, list):
+                releases = []
+            kept = 0
+            for r in releases:
+                if r.get("draft") or r.get("prerelease"):
+                    continue
+                day = _text(r.get("published_at"), 10)
+                if day and day < cutoff:
+                    continue
+                body = _text(re.sub(r"[#*`>\[\]()_-]+", " ", r.get("body") or ""), 700)
+                out.append({"tool_id": src["id"], "tool_name": src["name"], "title": _text(r.get("name") or r.get("tag_name"), 120),
+                            "url": _url(r.get("html_url")), "date": day, "detail": body, "source": "GitHub release"})
+                kept += 1
+                if kept >= 4:
+                    break
+        else:
+            for n_ in await _news_items(client, src["query"], src["name"], now_utc, 35, 6):
+                out.append({"tool_id": src["id"], "tool_name": src["name"], "title": n_["title"], "url": n_["url"],
+                            "date": n_["date"], "detail": "", "source": f"News ({n_['source']})"})
+    stats["release_notes"] = len(out)
+    return out
+
+
+async def _learning_news(client: httpx.AsyncClient, now_utc: datetime, stats: dict) -> list[dict]:
+    results = await asyncio.gather(
+        *(_news_items(client, q, "Learning", now_utc, 30, 10) for q in profile.LEARNING_NEWS_QUERIES),
+        return_exceptions=True,
+    )
+    out, seen = [], set()
+    for result in results:
+        if isinstance(result, Exception):
+            continue
+        for item in result:
+            key = _normalize_headline(item["title"])
+            if key and key not in seen:
+                seen.add(key)
+                out.append(item)
+    stats["learning_news"] = len(out)
+    return out
+
+
+async def _ai_api_news(client: httpx.AsyncClient, now_utc: datetime, stats: dict) -> list[dict]:
+    out = await _news_items(client, profile.AI_API_NEWS_QUERY, "AI APIs", now_utc, 14, 10)
+    stats["ai_api_news"] = len(out)
+    return out
+
+
 # ── Collection ────────────────────────────────────────────────────────────────
 
 async def collect_sources(now: datetime | None = None) -> dict:
@@ -557,13 +647,16 @@ async def collect_sources(now: datetime | None = None) -> dict:
     today = now_utc.astimezone(IST).date()
     stats: dict = {}
     async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": _UA}) as client:
-        (show, free_news), ffd_changes, catalog, news, launches, ph = await asyncio.gather(
+        (show, free_news), ffd_changes, catalog, news, launches, ph, releases, learning, ai_news = await asyncio.gather(
             _hn_launches(client, now_utc, stats),
             _ffd_changes(client, now_utc, stats),
             _ffd_catalog(client, stats),
             _tool_news(client, now_utc, stats),
             _launch_news(client, now_utc, stats),
             _product_hunt(client, now_utc, stats),
+            _release_notes(client, now_utc, stats),
+            _learning_news(client, now_utc, stats),
+            _ai_api_news(client, now_utc, stats),
         )
         # GitHub search runs alone and spaced out (strict per-minute limit).
         repos = await _github_repos(client, today, stats)
@@ -578,6 +671,9 @@ async def collect_sources(now: datetime | None = None) -> dict:
         "tool_news": news,
         "launch_news": launches,
         "product_hunt": ph,
+        "release_notes": releases,
+        "learning_news": learning,
+        "ai_api_news": ai_news,
         "stats": stats,
     }
 
@@ -639,8 +735,20 @@ ESTABLISHED FREE TOOLS (C ids):
 GITHUB REPOS (R ids; stars and dates are real):
 {repos_block}
 
-FREE-TIER EVIDENCE FOR MY TOOLS (N ids; news headlines, list edits and HN stories):
+FREE-TIER EVIDENCE FOR MY TOOLS (N ids; official page changes, news headlines, list edits and HN stories):
 {evidence_block}
+
+RELEASES AND UPDATES OF THE TOOLS I USE AT WORK (U ids; last 5 weeks):
+{updates_block}
+
+FREE LEARNING OFFERS (L ids; news headlines from the last 30 days):
+{learning_block}
+
+FREE AI API TIERS (A ids; official page changes and headlines):
+{ai_block}
+
+WHAT I MARKED BEFORE (use it: more like what I saved or tried, less like what is not for me):
+{marks_block}
 
 RULES
 - top_picks ("New this week"): up to 5 from T ids, best fit for me first. Do not miss a genuinely
@@ -672,6 +780,13 @@ RULES
   WATCH when it changed in a way that may matter. News, list edits and HN stories alone can only
   give WATCH. Otherwise OK. In note, say in plain words what changed and what it means for my app.
   Put the N ids you used in evidence.
+- tool_updates: for each of powerbi, databricks, grafana, n8n that has U lines, up to 3 items that
+  matter for my work, most useful first. Skip minor bug-fix releases. Say what changed and why it
+  matters to me in plain words. Use only what the U line says.
+- learning_offers: up to 4 from L ids that are really free (course, voucher, challenge, free edition)
+  and fit my stack. Give the deadline only if the line states it. Skip paid bootcamps.
+- ai_apis: 1-2 sentences on the state of free LLM API tiers this week, plus up to 3 A items that
+  matter for an app that runs on the Gemini free tier. Lines starting OFFICIAL are confirmed; news is not.
 - Simple, direct English.
 
 Reply ONLY with one JSON object:
@@ -691,6 +806,14 @@ Reply ONLY with one JSON object:
   "your_tools": [
     {{"tool_id": "render", "status": "OK | WATCH | CHANGED", "note": "1 sentence", "evidence": ["N2"]}}
   ],
+  "tool_updates": [
+    {{"tool": "powerbi | databricks | grafana | n8n", "items": [{{"id": "U1", "what": "1 sentence", "why_it_matters": "1 sentence"}}]}}
+  ],
+  "learning_offers": [
+    {{"id": "L1", "title": "short name", "what": "1 sentence", "who": "who offers it", "deadline": "date if stated, else ''",
+      "how_it_helps": "1 sentence", "first_step": "1 sentence"}}
+  ],
+  "ai_apis": {{"summary": "1-2 sentences", "items": [{{"id": "A1", "note": "1 sentence"}}]}},
   "skipped_note": "1 sentence: what you skipped and why (hype, no free tier, off-topic)"
 }}
 """
@@ -788,6 +911,8 @@ def _candidates(src: dict, shown: set[str], today: date) -> dict:
     evidence: dict[str, dict] = {}
     j = 0
     for c in src.get("official_changes", []):
+        if c.get("group", "in_use") != "in_use":
+            continue
         j += 1
         parts = []
         if c.get("added"):
@@ -818,7 +943,23 @@ def _candidates(src: dict, shown: set[str], today: date) -> dict:
             if any(w in low for w in words):
                 j += 1
                 evidence[f"N{j}"] = {"kind": "hn", "tool_id": tid, "title": s["title"], "url": s["discussion_url"], "date": s["date"]}
-    return {"tools": tools, "catalog": catalog, "repos": repos, "evidence": evidence}
+    updates = {f"U{i}": {**u, "key": f"upd:{u['tool_id']}:{_normalize_headline(u['title'])[:50]}"}
+               for i, u in enumerate(src.get("release_notes", [])[:24], 1)}
+    learning = {f"L{i}": {**l, "key": f"learn:{_normalize_headline(l['title'])[:60]}"}
+                for i, l in enumerate([l for l in src.get("learning_news", []) if f"learn:{_normalize_headline(l['title'])[:60]}" not in shown][:20], 1)}
+    ai_items: dict[str, dict] = {}
+    k = 0
+    for c in src.get("official_changes_ai", []):
+        k += 1
+        ai_items[f"A{k}"] = {"kind": "official", "title": f"OFFICIAL {c.get('tool_name', c['tool_id'])} {c['label']} page changed: "
+                             + "; ".join(filter(None, ["now says: " + " | ".join(c.get("added", [])[:4]) if c.get("added") else "",
+                                                       "no longer says: " + " | ".join(c.get("removed", [])[:4]) if c.get("removed") else ""])),
+                             "url": c["url"], "date": c["date"], "source": "Official page"}
+    for n_ in src.get("ai_api_news", []):
+        k += 1
+        ai_items[f"A{k}"] = {"kind": "news", "title": n_["title"], "url": n_["url"], "date": n_["date"], "source": n_["source"]}
+    return {"tools": tools, "catalog": catalog, "repos": repos, "evidence": evidence,
+            "updates": updates, "learning": learning, "ai": ai_items}
 
 
 def _build_prompt(cands: dict, ist_now: datetime) -> str:
@@ -839,7 +980,25 @@ def _build_prompt(cands: dict, ist_now: datetime) -> str:
     evidence = "\n".join(
         f"{k} | {v['tool_id']} | {v['date']} | {v['title'][:300]}" for k, v in cands["evidence"].items()
     ) or "- No free-tier news found for these tools in the last 2 weeks."
+    updates = "\n".join(
+        f"{k} | {v['tool_id']} | {v['date']} | {v['source']} | {v['title'][:160]} | {v.get('detail', '')[:400]}"
+        for k, v in cands.get("updates", {}).items()
+    ) or "- none"
+    learning = "\n".join(
+        f"{k} | {v['date']} | {v['source']} | {v['title'][:200]}" for k, v in cands.get("learning", {}).items()
+    ) or "- none"
+    ai_block = "\n".join(
+        f"{k} | {v['date']} | {v['source']} | {v['title'][:300]}" for k, v in cands.get("ai", {}).items()
+    ) or "- none"
+    marks = cands.get("marks") or {}
+    liked = [m["name"] for m in marks.values() if m.get("status") in ("saved", "tried") and m.get("name")][:25]
+    disliked = [m["name"] for m in marks.values() if m.get("status") == "dismissed" and m.get("name")][:25]
+    marks_block = f"- Saved or tried: {', '.join(liked) or 'nothing yet'}\n- Not for me: {', '.join(disliked) or 'nothing yet'}"
     return EDITION_PROMPT.format(
+        updates_block=updates,
+        learning_block=learning,
+        ai_block=ai_block,
+        marks_block=marks_block,
         today=ist_now.date().isoformat(),
         profile_block=learning_profile.profile_block(),
         interests_block=profile.interests_block(),
@@ -962,8 +1121,57 @@ def sanitize_edition(parsed: dict, cands: dict, today: date) -> dict:
             "evidence": evidence,
         })
 
+    tool_updates = []
+    names = {s_["id"]: s_ for s_ in profile.RELEASE_SOURCES}
+    for group in (parsed.get("tool_updates") or []):
+        if not isinstance(group, dict):
+            continue
+        tool = _text(group.get("tool"), 20).lower()
+        if tool not in names or any(t["tool"] == tool for t in tool_updates):
+            continue
+        items = []
+        for it in (group.get("items") or [])[:3]:
+            if not isinstance(it, dict):
+                continue
+            src = cands.get("updates", {}).get(_text(it.get("id"), 8).upper())
+            if not src or src["tool_id"] != tool:
+                continue
+            items.append({"title": src["title"], "url": src["url"], "date": src["date"], "source": src["source"],
+                          "what": _text(it.get("what"), 300), "why_it_matters": _text(it.get("why_it_matters"), 300), "key": src["key"]})
+        if items:
+            tool_updates.append({"tool": tool, "name": names[tool]["name"], "home_url": names[tool]["home_url"], "items": items})
+
+    learning_offers = []
+    for it in (parsed.get("learning_offers") or [])[:4]:
+        if not isinstance(it, dict):
+            continue
+        src = cands.get("learning", {}).get(_text(it.get("id"), 8).upper())
+        if not src or src["key"] in used:
+            continue
+        used.add(src["key"])
+        learning_offers.append({
+            "title": _text(it.get("title"), 120) or src["title"], "what": _text(it.get("what"), 300),
+            "who": _text(it.get("who"), 80), "deadline": _text(it.get("deadline"), 40),
+            "how_it_helps": _text(it.get("how_it_helps"), 300), "first_step": _text(it.get("first_step"), 240),
+            "url": src["url"], "source": src["source"], "date": src["date"], "key": src["key"],
+        })
+
+    ai_raw = parsed.get("ai_apis") if isinstance(parsed.get("ai_apis"), dict) else {}
+    ai_items = []
+    for it in (ai_raw.get("items") or [])[:3]:
+        if not isinstance(it, dict):
+            continue
+        src = cands.get("ai", {}).get(_text(it.get("id"), 8).upper())
+        if src:
+            ai_items.append({"title": src["title"][:300], "url": src["url"], "date": src["date"], "kind": src["kind"],
+                             "source": src["source"], "note": _text(it.get("note"), 300)})
+    ai_apis = {"summary": _text(ai_raw.get("summary"), 400), "items": ai_items}
+
     return {
         "headline": _text(parsed.get("headline"), 300),
+        "tool_updates": tool_updates,
+        "learning_offers": learning_offers,
+        "ai_apis": ai_apis,
         "top_picks": top,
         "worth_knowing": worth,
         "repos": repos,
@@ -1004,7 +1212,7 @@ async def run_tools_radar(now: datetime | None = None, force: bool = False, trig
     today_key = ist_now.date().isoformat()
 
     edition_due = force or (
-        not _load(f"edition:{this_week}")
+        not _edition_current(this_week)
         and not (ist_now.weekday() == 0 and ist_now.hour < EDITION_AFTER_HOUR_IST)
         and _ttl("retry_after") == 0
     )
@@ -1029,7 +1237,9 @@ async def run_tools_radar(now: datetime | None = None, force: bool = False, trig
         except Exception as exc:  # never lose the rest of the run over this check
             logger.warning("Tools radar official page check failed: %s", _text(redact_secrets(exc), 200))
             src["stats"]["official_pages"] = {"error": _text(exc, 120)}
-        src["official_changes"] = freetier.recent_changes(days=10, now=now)
+        recent = freetier.recent_changes(days=10, now=now)
+        src["official_changes"] = [c for c in recent if c.get("group", "in_use") == "in_use"]
+        src["official_changes_ai"] = [c for c in recent if c.get("group") == "ai_api"]
         finds = await _save_finds(src, ist_now)
         result["finds"] = {"repos": len(finds["repos"]), "new_tools": len(finds["new_tools"]), "list_changes": len(finds["list_changes"])}
         result["stats"] = src["stats"]
@@ -1043,7 +1253,10 @@ async def run_tools_radar(now: datetime | None = None, force: bool = False, trig
                 shown = json.loads(cache_get(LEGACY_SHOWN_KEY) or "{}")
             except json.JSONDecodeError:
                 shown = {}
-        cands = _candidates(src, _shown_recent(shown, this_week), ist_now.date())
+        marks = user_state.all_marks()
+        skip = _shown_recent(shown, this_week) | {k for k, m in marks.items() if m.get("status") == "dismissed"}
+        cands = _candidates(src, skip, ist_now.date())
+        cands["marks"] = marks
         if len(cands["tools"]) + len(cands["catalog"]) < 3 or len(cands["repos"]) < 2:
             raise RuntimeError(f"Too few candidates (tools {len(cands['tools'])}, repos {len(cands['repos'])})")
         prompt = _build_prompt(cands, ist_now)
@@ -1066,6 +1279,7 @@ async def run_tools_radar(now: datetime | None = None, force: bool = False, trig
 
         previous = _load("latest") or {}
         edition.update({
+            "schema": EDITION_SCHEMA,
             "week": this_week,
             "generated_at": ist_now.isoformat(),
             "trigger": trigger,
@@ -1078,7 +1292,7 @@ async def run_tools_radar(now: datetime | None = None, force: bool = False, trig
         _save(f"edition:{this_week}", edition, EDITION_TTL_SECONDS)
         _save("latest", edition, LATEST_TTL_SECONDS)
         # Remember what was shown so the next weeks bring new items.
-        for card in edition["top_picks"] + edition["worth_knowing"] + edition["repos"]:
+        for card in edition["top_picks"] + edition["worth_knowing"] + edition["repos"] + edition["learning_offers"]:
             shown[card["key"]] = this_week
         _save("shown", shown, SHOWN_TTL_SECONDS)
         _redis_cmd("DEL", _key("last_error"))
@@ -1117,7 +1331,7 @@ def _start_background(**kwargs) -> None:
 def start_on_startup() -> dict:
     """On boot, catch up on today's finds / this week's edition in the background."""
     ist_now = _ist_now()
-    existing = _load(f"edition:{week_id(ist_now.date())}")
+    existing = _load(f"edition:{week_id(ist_now.date())}") if _edition_current(week_id(ist_now.date())) else None
     finds_done = _load(f"finds_done:{ist_now.date().isoformat()}")
     if existing and finds_done:
         _log_edition(existing)
@@ -1145,14 +1359,17 @@ def request_manual_refresh() -> dict:
     return {"status": "started"}
 
 
-def get_tools_radar_snapshot(now: datetime | None = None) -> dict:
+def get_tools_radar_snapshot(now: datetime | None = None, user_id: str = "") -> dict:
     ist_now = _ist_now(now)
     this_week = week_id(ist_now.date())
     edition = _load(f"edition:{this_week}") or _load("latest")
     if isinstance(edition, dict):
-        for group in ("top_picks", "worth_knowing", "repos"):
+        # Older editions had no keys; give every card one so it can be saved or dismissed.
+        for group in ("top_picks", "worth_knowing"):
             for card in edition.get(group, []):
-                card.pop("key", None)
+                card.setdefault("key", f"tool:{_norm_name(card.get('name', ''))}")
+        for card in edition.get("repos", []):
+            card.setdefault("key", f"repo:{card.get('full_name', '').lower()}")
     last_error = _load("last_error")
     payload = {
         "analysis_type": "TOOLS_RADAR",
@@ -1162,6 +1379,11 @@ def get_tools_radar_snapshot(now: datetime | None = None) -> dict:
         "in_use": [{k: t[k] for k in ("id", "name", "use", "free_rule", "pricing_url", "docs_url")} for t in profile.IN_USE_TOOLS],
         "official_check": freetier.load_summary(),
         "official_changes": freetier.recent_changes(days=60, now=now),
+        "ai_api_pages": [{k: a[k] for k in ("id", "name", "label", "url")} for a in profile.AI_API_PAGES],
+        "marks": user_state.get_marks(user_id) if user_id else {},
+        "watchlist": user_state.get_watchlist(user_id) if user_id else [],
+        "watch_presets": profile.WATCH_PRESETS,
+        "watch_max": profile.WATCH_MAX_PER_USER,
         "areas": profile.AREAS,
         "generating": bool(_upstash_base()) and _ttl("lock") > 0,
         "refresh_available_in_seconds": _ttl("manual_cooldown"),

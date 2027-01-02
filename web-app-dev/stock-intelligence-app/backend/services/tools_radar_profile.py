@@ -208,3 +208,52 @@ def in_use_block() -> str:
 
 def interests_block() -> str:
     return "\n".join(f"- {i}" for i in INTERESTS)
+
+
+# ── What's new in your tools ─────────────────────────────────────────────────
+# Release notes for the tools used at work. GitHub releases where the project
+# publishes them; news searches for the monthly posts otherwise.
+RELEASE_SOURCES: list[dict] = [
+    {"id": "powerbi", "name": "Power BI", "kind": "news",
+     "query": '"Power BI" ("feature summary" OR "what\'s new" OR update OR release) when:35d',
+     "home_url": "https://learn.microsoft.com/en-us/power-bi/fundamentals/desktop-latest-update"},
+    {"id": "databricks", "name": "Databricks", "kind": "news",
+     "query": 'Databricks ("release notes" OR announces OR "now available" OR "generally available" OR "public preview") when:35d',
+     "home_url": "https://docs.databricks.com/aws/en/release-notes/product/"},
+    {"id": "grafana", "name": "Grafana", "kind": "github", "repo": "grafana/grafana",
+     "home_url": "https://grafana.com/docs/grafana/latest/whatsnew/"},
+    {"id": "n8n", "name": "n8n", "kind": "github", "repo": "n8n-io/n8n",
+     "home_url": "https://docs.n8n.io/release-notes/"},
+]
+
+# ── Free learning offers ─────────────────────────────────────────────────────
+LEARNING_NEWS_QUERIES: list[str] = [
+    '("Microsoft Learn" OR "Cloud Skills Challenge" OR "free exam voucher" OR "free certification voucher") (Fabric OR "Power BI" OR Azure OR "data engineer" OR AI) when:30d',
+    'Databricks ("free training" OR "free certification" OR "Free Edition" OR "learning festival" OR "free voucher") when:30d',
+    '("free course" OR "free training" OR "free bootcamp" OR "free workshop") ("data engineering" OR PySpark OR KQL OR Grafana OR n8n OR "AI agents" OR SQL) when:30d',
+]
+
+# ── Free AI APIs ─────────────────────────────────────────────────────────────
+# Official pages of LLM APIs with a free tier. Checked daily like the tools the
+# app runs on; a page that can't be read shows "Couldn't read".
+AI_API_PAGES: list[dict] = [
+    {"id": "gemini-api", "name": "Google Gemini API", "label": "Rate limits", "url": "https://ai.google.dev/gemini-api/docs/rate-limits"},
+    {"id": "groq", "name": "Groq", "label": "Rate limits", "url": "https://console.groq.com/docs/rate-limits"},
+    {"id": "mistral", "name": "Mistral AI", "label": "Pricing", "url": "https://mistral.ai/pricing"},
+    {"id": "cloudflare-ai", "name": "Cloudflare Workers AI", "label": "Pricing", "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/"},
+    {"id": "github-models", "name": "GitHub Models", "label": "Rate limits", "url": "https://docs.github.com/en/github-models/use-github-models/prototyping-with-ai-models"},
+    {"id": "huggingface", "name": "Hugging Face Inference", "label": "Pricing", "url": "https://huggingface.co/docs/inference-providers/pricing"},
+    {"id": "openrouter", "name": "OpenRouter (free models)", "label": "FAQ", "url": "https://openrouter.ai/docs/faq"},
+]
+AI_API_NEWS_QUERY = '("free tier" OR "free API" OR "rate limit" OR "free quota") (LLM OR "AI model" OR Gemini OR Groq OR Mistral OR OpenRouter) API when:14d'
+
+# ── Your own watch list ──────────────────────────────────────────────────────
+# Quick-add suggestions on the page. The user can also add any https page.
+WATCH_PRESETS: list[dict] = [
+    {"name": "Databricks Free Edition", "url": "https://docs.databricks.com/aws/en/getting-started/free-edition"},
+    {"name": "Grafana Cloud free tier", "url": "https://grafana.com/pricing/"},
+    {"name": "Microsoft Fabric trial", "url": "https://learn.microsoft.com/en-us/fabric/fundamentals/fabric-trial"},
+    {"name": "n8n", "url": "https://n8n.io/pricing/"},
+    {"name": "Power BI", "url": "https://www.microsoft.com/en-us/power-platform/products/power-bi/pricing"},
+]
+WATCH_MAX_PER_USER = 10

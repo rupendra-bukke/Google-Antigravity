@@ -54,3 +54,33 @@ def test_official_page_change_always_shows():
     assert row["status"] == "WATCH"
     assert row["confirmed"] is True
     assert row["evidence"][0]["kind"] == "official"
+
+
+def test_watch_list_urls_must_be_public_https():
+    from services.tools_radar_user import url_shape_ok
+    assert url_shape_ok("https://grafana.com/pricing/")
+    assert not url_shape_ok("http://grafana.com/pricing/")
+    assert not url_shape_ok("https://localhost/admin")
+    assert not url_shape_ok("https://10.0.0.5/pricing")
+    assert not url_shape_ok("https://user:pass@example.com/")
+    assert not url_shape_ok("https://example.com:8443/")
+
+
+def test_new_sections_only_use_collected_items():
+    cands = {
+        "tools": {}, "catalog": {}, "repos": {}, "evidence": {},
+        "updates": {"U1": {"tool_id": "n8n", "title": "n8n 2.3", "url": "https://github.com/n8n-io/n8n/releases/tag/x", "date": "2026-12-20", "source": "GitHub release", "key": "upd:n8n:x"}},
+        "learning": {"L1": {"title": "Free Fabric challenge", "url": "https://example.com/l", "date": "2026-12-28", "source": "News", "key": "learn:free fabric"}},
+        "ai": {"A1": {"kind": "news", "title": "Groq raises free limits", "url": "https://example.com/g", "date": "2026-12-30", "source": "News"}},
+    }
+    parsed = {
+        "tool_updates": [{"tool": "n8n", "items": [{"id": "U1", "what": "New AI node", "why_it_matters": "x"}, {"id": "U9"}]},
+                         {"tool": "powerbi", "items": [{"id": "U1"}]}],
+        "learning_offers": [{"id": "L1", "title": "Fabric challenge"}, {"id": "L7"}],
+        "ai_apis": {"summary": "Stable", "items": [{"id": "A1", "note": "More free requests"}, {"id": "A5"}]},
+    }
+    ed = tr.sanitize_edition(parsed, cands, date(2027, 1, 2))
+    assert [t["tool"] for t in ed["tool_updates"]] == ["n8n"]
+    assert len(ed["tool_updates"][0]["items"]) == 1
+    assert [l["url"] for l in ed["learning_offers"]] == ["https://example.com/l"]
+    assert len(ed["ai_apis"]["items"]) == 1

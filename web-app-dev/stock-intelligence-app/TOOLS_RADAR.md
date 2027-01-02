@@ -6,11 +6,15 @@ It is not Data & AI Pulse. Pulse answers "what should I learn next?". Tools Rada
 
 ## Requirement
 
-Each week the page answers three questions:
+Each week the page answers these questions:
 
 1. **New this week:** is there a new free tool (automation like n8n, data / BI, AI, small web apps) that I could use for Power BI, Databricks / PySpark, Grafana with ADX / KQL, or my own web app? No genuinely useful new free tool should be missed.
 2. **Learn:** which established free tools and GitHub repos should I learn from, and what is my first step?
-3. **Watch:** is anything I depend on about to stop being free?
+3. **Watch:** is anything I depend on about to stop being free? That covers the tools my app runs on, the free AI APIs, and the free tools I put on my own watch list.
+4. **What's new in my tools:** what changed this month in Power BI, Databricks, Grafana and n8n that matters for my work?
+5. **Free learning:** which free courses, vouchers, challenges or free editions are open right now for my stack?
+
+The page learns from me: Save, Tried and Not for me on any card shape next week's picks, and "not for me" items never come back.
 
 Each new tool gets a short card: what it is, its free tier and the catch, which part of my stack it fits, how it helps, what to do first, and its links (site, GitHub, discussion).
 
@@ -25,7 +29,11 @@ Freshness: a new edition every Monday; latest finds and the official free-plan c
 | New this week | Up to 5 new free tools, best fit first, each with a fit score (0-100) | Weekly edition |
 | Worth knowing | 2 to 3 established free tools you may not know yet | Weekly edition |
 | GitHub repos | 4 to 6 repos: learning repos, curated lists, templates and tools for your stack | Weekly edition |
-| Your tools | Free-plan status of GitHub, Vercel, Render, Supabase, Upstash and Gemini: official page check, changed lines, and headlines | Official check daily, summary weekly |
+| Tool updates | Up to 3 updates each for Power BI, Databricks, Grafana and n8n, with why they matter | Weekly edition |
+| Learning offers | Up to 4 free courses, vouchers, challenges or free editions, with a deadline when stated | Weekly edition |
+| AI APIs | This week's free LLM API news, and the daily check of 7 providers' official limit pages | Check daily, summary weekly |
+| Your tools | Free-plan status of GitHub, Vercel, Render, Supabase, Upstash and Gemini: official page check, changed lines, and headlines. Below it, your own watch list (up to 10 pages, with quick-add buttons) | Official check daily, summary weekly |
+| Saved | Everything you marked Save, Tried or Not for me | When you mark |
 | Latest finds | New tools (scored), new repos and free-for.dev list edits, not reviewed | Daily |
 
 ## Fit score
@@ -42,6 +50,10 @@ Rule based, no AI (`fit_score` in `backend/services/tools_radar.py`). Up to 60 p
 |---|---|---|
 | GitHub Search API | New repos (AI agents, MCP, LLM, self-hosted), active repos for n8n, Databricks, PySpark, Power BI, Microsoft Fabric, KQL / Azure Data Explorer, Grafana, data engineering, and curated "awesome" lists (Power BI, Databricks, Spark, data engineering, n8n, MCP servers) | 10 searches a minute without a token. The scan spaces its 23 searches out (about 2.5 minutes). Optional Render setting `TOOLS_RADAR_GITHUB_TOKEN` (a read-only token) makes it faster. |
 | Google News RSS (launch searches) | Tools launched in the last week for automation, AI, data / BI, and Databricks / Fabric / Power BI / Grafana free offers | No key |
+| GitHub releases + news searches | Release notes: GitHub releases for Grafana and n8n; news searches for the monthly Power BI and Databricks posts | About 2 GitHub API calls a run |
+| Google News RSS (learning searches) | Free courses, vouchers, challenges and free editions for Fabric, Power BI, Azure, Databricks, PySpark, KQL, Grafana, n8n, AI agents | No key |
+| Official AI API limit pages | Gemini, Groq, Mistral, Cloudflare Workers AI, GitHub Models, Hugging Face, OpenRouter | 7 page reads a day |
+| Your watch list pages | Pages you add, checked like the rest. Only public https pages are accepted, checked again on every redirect | Up to 30 page reads a day across users |
 | Product Hunt feed | New products of the last week (optional; skipped if the feed fails) | No key |
 | Official pricing and free-plan pages | The daily free-plan check for the tools the app runs on | 12 page reads a day |
 | Hacker News search (Algolia) | Show HN launches from the last 10 days; "free tier" stories from the last 14 days | No key, generous limits |
@@ -59,6 +71,12 @@ Gemini (one call per weekly edition) only picks and explains from these candidat
 
 Items shown in an edition are not picked again for 8 weeks, so each week brings new things.
 
+## Save, Tried and Not for me
+
+Each card has three buttons. Marks are kept per user in Upstash (`tools_radar:user:v1:marks:*`). The weekly prompt is told what was saved or tried and what was "not for me", and "not for me" items are dropped from future candidates. The Saved tab lists everything marked.
+
+New routes: `POST /api/v1/tools-radar/mark` (`key`, `name`, `url`, `kind`, `status`: saved, tried, dismissed or clear), `POST /api/v1/tools-radar/watchlist` (`name`, `url`), `POST /api/v1/tools-radar/watchlist/remove` (`url`). `GET /api/v1/tools-radar` now also returns the user's marks and watch list.
+
 ## Where it is kept
 
 Upstash Redis keys `tools_radar:v3:*`, official check `tools_radar:freetier:v1:*` (edition per ISO week for 21 days, latest edition for 60 days, latest finds for 3 days, shown history for 120 days). Dev and prod share the same Upstash database, so they show the same edition. A few small reads and writes a day, far inside the free 500,000 commands a month.
@@ -71,7 +89,8 @@ Edit `backend/services/tools_radar_profile.py`: the tools in use and their free 
 
 - `backend/services/tools_radar.py`: collection, ranking prompt, cache
 - `backend/services/tools_radar_profile.py`: what to look for (stack words, searches, launch news, blocked words)
-- `backend/services/tools_radar_freetier.py`: the daily official free-plan page check
+- `backend/services/tools_radar_freetier.py`: the daily official free-plan page check (app tools, AI APIs, watch lists)
+- `backend/services/tools_radar_user.py`: marks and watch lists per user, and the public-https check for watch list pages
 - `backend/tests/test_tools_radar.py`: tests for the fit score, page check and status rules
 - `backend/routers/tools_radar.py`: `GET /api/v1/tools-radar`, `POST /api/v1/tools-radar/refresh`
 - `backend/main.py`: scheduler job, startup catch-up, cron endpoint
