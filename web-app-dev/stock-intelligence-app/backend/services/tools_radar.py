@@ -76,7 +76,7 @@ BUSY_COOLDOWN_SECONDS = 60 * 20                 # after Gemini was only busy (50
 BUSY_RETRY_WAIT_SECONDS = 45
 MANUAL_COOLDOWN_SECONDS = 60 * 60 * 6
 EDITION_AFTER_HOUR_IST = 8           # weekly edition from Monday 08:00 IST (the daily cron runs Pulse first, then this)
-EDITION_SCHEMA = 3                   # bump when the edition gains sections; an older one is rebuilt once
+EDITION_SCHEMA = 4                   # bump when the edition gains sections; an older one is rebuilt once
 NO_REPEAT_WEEKS = 8                  # an item shown in an edition is not picked again for 8 weeks
 
 GITHUB_API = "https://api.github.com"
@@ -957,8 +957,25 @@ def _candidates(src: dict, shown: set[str], today: date) -> dict:
                 evidence[f"N{j}"] = {"kind": "hn", "tool_id": tid, "title": s["title"], "url": s["discussion_url"], "date": s["date"]}
     updates = {f"U{i}": {**u, "key": f"upd:{u['tool_id']}:{_normalize_headline(u['title'])[:50]}"}
                for i, u in enumerate(src.get("release_notes", [])[:24], 1)}
-    learning = {f"L{i}": {**l, "key": f"learn:{_normalize_headline(l['title'])[:60]}"}
-                for i, l in enumerate([l for l in src.get("learning_news", []) if f"learn:{_normalize_headline(l['title'])[:60]}" not in shown][:20], 1)}
+    learning = {}
+    offer_words = re.compile(r"\b(course|courses|training|voucher|vouchers|challenge|certification|certificate|"
+                             r"free edition|bootcamp|workshop|learning path|academy|tutorial series|scholarship)\b", re.I)
+    pool_l = []
+    for l in src.get("learning_news", []):
+        if re.search(r"\bfree\b", l["title"], re.I) and offer_words.search(l["title"]):
+            pool_l.append({**l, "key": f"learn:{_normalize_headline(l['title'])[:60]}"})
+    # Established free learning resources from the free-for.dev list, best fit first.
+    edu = [e for e in src["catalog"] if e["section"] == "Education and Career Development"]
+    edu.sort(key=lambda e: fit_score(f"{e['name']} {e['desc']}"), reverse=True)
+    for e in edu[:12]:
+        pool_l.append({"title": f"{e['name']}: {e['desc'][:160]}", "url": e["url"], "date": "",
+                       "source": "free-for.dev list", "key": f"learn:{_norm_name(e['name'])}"})
+    for l in pool_l:
+        if l["key"] in shown or any(v["key"] == l["key"] for v in learning.values()):
+            continue
+        learning[f"L{len(learning) + 1}"] = l
+        if len(learning) >= 20:
+            break
     ai_items: dict[str, dict] = {}
     k = 0
     for c in src.get("official_changes_ai", []):
